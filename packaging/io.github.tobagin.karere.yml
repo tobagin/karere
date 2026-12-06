@@ -103,8 +103,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/tobagin/karere
-        tag: v4.6.4
-        commit: 71f5d105baf5f9def441251f1cd94e073130d9ed
+        tag: v4.6.5
+        commit: 96bc9e5252423e065a12de0372ab2b2a4fb97d90
       - cargo-sources.json
     post-install:
       - mkdir -p ${FLATPAK_DEST}/share/karere
