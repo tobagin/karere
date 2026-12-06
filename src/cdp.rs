@@ -67,43 +67,68 @@ pub fn apply_color_scheme(host: &BrowserHost) {
 const SW_PATCH: &str = r#"
 (function () {
   var PREFIX = "__KARERE_NOTIF__:";
+  var ICON_TIMEOUT_MS = 1500;
+  function nextSeq() {
+    self.__karereSwSeq = (self.__karereSwSeq || 0) + 1;
+    return self.__karereSwSeq;
+  }
+  function iconAllowed(u) {
+    if (/^blob:/i.test(u)) return true;
+    try {
+      var base = self.location && self.location.href ? self.location.href : undefined;
+      return /(^|\.)whatsapp\.(net|com)$/i.test(new URL(u, base).hostname);
+    } catch (e) { return false; }
+  }
+  function resolveIcon(url) {
+    if (!url) return Promise.resolve("");
+    var s = String(url);
+    if (/^data:/i.test(s)) return Promise.resolve(s);
+    if (!iconAllowed(s)) return Promise.resolve("");
+    return new Promise(function (resolve) {
+      var settled = false;
+      var ac = typeof AbortController === "function" ? new AbortController() : null;
+      var timer = setTimeout(function () {
+        if (ac) { try { ac.abort(); } catch (e) {} }
+        finish("");
+      }, ICON_TIMEOUT_MS);
+      function finish(val) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(typeof val === "string" ? val : "");
+      }
+      try {
+        (ac ? fetch(s, { signal: ac.signal }) : fetch(s))
+          .then(function (r) { return r && r.ok ? r.blob() : null; })
+          .then(function (b) {
+            if (!b) { finish(""); return; }
+            var fr = new FileReader();
+            fr.onloadend = function () { finish(typeof fr.result === "string" ? fr.result : ""); };
+            fr.onerror = function () { finish(""); };
+            fr.readAsDataURL(b);
+          })
+          .catch(function () { finish(""); });
+      } catch (e) {
+        finish("");
+      }
+    });
+  }
 
   function override(title, opts) {
     opts = opts || {};
     var payload = {
       title: title == null ? "" : String(title),
       body: opts.body == null ? "" : String(opts.body),
-      tag: opts.tag == null ? "" : String(opts.tag),
+      tag: opts.tag == null ? ("__ksw" + nextSeq()) : String(opts.tag),
       icon: "",
     };
     function emit() {
       try { console.log(PREFIX + JSON.stringify(payload)); } catch (e) {}
     }
-    function iconAllowed(u) {
-      if (/^data:/i.test(u)) return true;
-      try { return /(^|\.)whatsapp\.(net|com)$/i.test(new URL(u, self.location.href).hostname); }
-      catch (e) { return false; }
-    }
-    var iconUrl = opts.icon;
-    if (iconUrl && iconAllowed(iconUrl)) {
-      fetch(iconUrl)
-        .then(function (r) { return r.ok ? r.blob() : null; })
-        .then(function (b) {
-          if (!b) { emit(); return; }
-          return new Promise(function (res) {
-            var fr = new FileReader();
-            fr.onloadend = function () {
-              payload.icon = typeof fr.result === "string" ? fr.result : "";
-              res();
-            };
-            fr.onerror = function () { res(); };
-            fr.readAsDataURL(b);
-          }).then(emit);
-        })
-        .catch(emit);
-    } else {
+    resolveIcon(opts.icon).then(function (icon) {
+      payload.icon = icon;
       emit();
-    }
+    });
     return Promise.resolve();
   }
   override.__karere = true;
@@ -131,26 +156,41 @@ const SW_PATCH: &str = r#"
 })();
 "#;
 
-/// Page-realm patch: WhatsApp raises message notifications via `new Notification()` in the page (not the SW). Replaces `window.Notification` with a Proxy whose `construct` trap suppresses the banner, forwards via `console.log`, and returns a Notification-shaped stub.
+/// Page-realm patch: WhatsApp raises notifications either via `new Notification()`
+/// or via `registration.showNotification()` in the page realm. Replaces
+/// `window.Notification` with a Proxy whose `construct` trap suppresses the
+/// native banner, patches `ServiceWorkerRegistration.prototype.showNotification`
+/// and `getNotifications` on the page side so page-originated SW calls do not
+/// bypass us into Chromium's native Linux bridge, forwards payloads via
+/// `console.log`, and returns Notification-shaped stubs.
 ///
 /// Installed both as a new-document script (runs before page scripts) and by
 /// `Runtime.evaluate` (already-loaded documents), so it is idempotent: it only
-/// (re)installs when `window.Notification` is not already its own proxy, which
-/// also lets it win over the renderer-injected fallback observer whichever of
-/// the two runs first. Page-initiated `close()` reports `{event:"close"}`.
+/// (re)installs whichever surface (`window.Notification` or
+/// `ServiceWorkerRegistration.prototype.showNotification`) is not already its
+/// own wrapper, which also lets it win over the renderer-injected fallback
+/// observer whichever of the two runs first. Page-initiated `close()` reports
+/// `{event:"close"}`.
 const PAGE_PATCH: &str = r#"
 (function () {
   var PREFIX = "__KARERE_NOTIF__:";
   try {
     var Orig = window.Notification;
-    if (typeof Orig !== "function") return "no-notification-api";
-    if (window.__karereNotifProxy && Orig === window.__karereNotifProxy) return "already";
+    var hasNotif = typeof Orig === "function";
+    var notifDone = !hasNotif || !!(window.__karereNotifProxy && Orig === window.__karereNotifProxy);
+    var swCtor = window.ServiceWorkerRegistration;
+    var swProto = swCtor && swCtor.prototype;
+    var hasSwShow = !!(swProto && typeof swProto.showNotification === "function");
+    var swDone = !hasSwShow || !!swProto.showNotification.__karere;
+    if (!hasNotif && !hasSwShow) return "no-notification-api";
+    if (notifDone && swDone) return "already";
 
     var liveByTag = (window.__karereLive = window.__karereLive || new Map());
     // tag -> time a real-body notification fired (see construct).
     var bodyTags = (window.__karereBodyTags = window.__karereBodyTags || new Map());
     var BODY_TTL_MS = 5000;
     var TIDY_MS = 10000;
+    var ICON_TIMEOUT_MS = 1500;
     function emit(o) { try { console.log(PREFIX + JSON.stringify(o)); } catch (e) {} }
     function nextSeq() { window.__karereSeq = (window.__karereSeq || 0) + 1; return window.__karereSeq; }
 
@@ -161,11 +201,17 @@ const PAGE_PATCH: &str = r#"
       this.icon = opts.icon == null ? "" : String(opts.icon);
       this.tag = opts.tag == null ? ("__k" + nextSeq()) : String(opts.tag);
       this.data = opts.data;
+      this.dir = opts.dir == null ? "auto" : String(opts.dir);
+      this.lang = opts.lang == null ? "" : String(opts.lang);
+      this.silent = opts.silent == null ? null : !!opts.silent;
+      this.renotify = !!opts.renotify;
+      this.requireInteraction = !!opts.requireInteraction;
       this.onclick = null; this.onclose = null; this.onshow = null; this.onerror = null;
       this._l = { click: [], close: [], show: [], error: [] };
       this._closed = false;
       this._emitted = false;
       this._emitAt = 0;
+      this._fromSw = false;
     }
     Stub.prototype.addEventListener = function (t, c) { if (this._l[t] && typeof c === "function") this._l[t].push(c); };
     Stub.prototype.removeEventListener = function (t, c) { var a = this._l[t]; if (!a) return; var i = a.indexOf(c); if (i >= 0) a.splice(i, 1); };
@@ -203,52 +249,123 @@ const PAGE_PATCH: &str = r#"
 
     function iconAllowed(url) {
       if (/^blob:/i.test(url)) return true;
-      try { return /(^|\.)whatsapp\.(net|com)$/i.test(new URL(url, location.href).hostname); }
-      catch (e) { return false; }
+      try {
+        var base = typeof location !== "undefined" && location.href ? location.href : undefined;
+        return /(^|\.)whatsapp\.(net|com)$/i.test(new URL(url, base).hostname);
+      } catch (e) { return false; }
     }
     function resolveIcon(url) {
       if (!url) return Promise.resolve("");
-      if (/^data:/i.test(url)) return Promise.resolve(url);
-      if (!iconAllowed(url)) return Promise.resolve("");
-      return fetch(url).then(function (r) { return r.ok ? r.blob() : null; }).then(function (b) {
-        if (!b) return "";
-        return new Promise(function (res) {
-          var fr = new FileReader();
-          fr.onloadend = function () { res(typeof fr.result === "string" ? fr.result : ""); };
-          fr.onerror = function () { res(""); };
-          fr.readAsDataURL(b);
-        });
-      }).catch(function () { return ""; });
-    }
-
-    function construct(title, opts) {
-      var stub = new Stub(title, opts);
-      // WhatsApp fires twice per tag (real body, then empty); skip an empty body
-      // only shortly after a real one for the same tag. The skipped duplicate
-      // never replaces the emitted stub, so closing it cannot withdraw a banner.
-      var now = Date.now();
-      bodyTags.forEach(function (t, k) { if (now - t > BODY_TTL_MS) bodyTags.delete(k); });
-      if (!stub.body && bodyTags.has(stub.tag)) return stub;
-      if (stub.body) bodyTags.set(stub.tag, now);
-      stub._emitted = true;
-      stub._emitAt = now;
-      liveByTag.set(stub.tag, stub);
-      resolveIcon(stub.icon).then(function (icon) {
-        emit({ title: stub.title, body: stub.body, tag: stub.tag, icon: icon });
+      var s = String(url);
+      if (/^data:/i.test(s)) return Promise.resolve(s);
+      if (!iconAllowed(s)) return Promise.resolve("");
+      return new Promise(function (resolve) {
+        var settled = false;
+        var ac = typeof AbortController === "function" ? new AbortController() : null;
+        var timer = setTimeout(function () {
+          if (ac) { try { ac.abort(); } catch (e) {} }
+          finish("");
+        }, ICON_TIMEOUT_MS);
+        function finish(val) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(typeof val === "string" ? val : "");
+        }
+        try {
+          (ac ? fetch(s, { signal: ac.signal }) : fetch(s))
+            .then(function (r) { return r && r.ok ? r.blob() : null; })
+            .then(function (b) {
+              if (!b) { finish(""); return; }
+              var fr = new FileReader();
+              fr.onloadend = function () { finish(typeof fr.result === "string" ? fr.result : ""); };
+              fr.onerror = function () { finish(""); };
+              fr.readAsDataURL(b);
+            })
+            .catch(function () { finish(""); });
+        } catch (e) {
+          finish("");
+        }
       });
-      return stub;
     }
 
-    var P = new Proxy(Orig, {
-      construct: function (_t, a) { return construct(a[0], a[1]); },
-      get: function (t, p, r) { return Reflect.get(t, p, r); },
-      set: function (t, p, v, r) { return Reflect.set(t, p, v, r); },
-      has: function (t, p) { return Reflect.has(t, p); },
-    });
-    try {
-      Object.defineProperty(window, "Notification", { configurable: true, writable: true, value: P });
-    } catch (e) { window.Notification = P; }
-    window.__karereNotifProxy = P;
+    var construct = window.__karereConstructNotif;
+    if (typeof construct !== "function") {
+      construct = function (title, opts, fromSw) {
+        var stub = new Stub(title, opts);
+        stub._fromSw = !!fromSw;
+        // WhatsApp fires twice per tag (real body, then empty); skip an empty body
+        // only shortly after a real one for the same tag. The skipped duplicate
+        // never replaces the emitted stub, so closing it cannot withdraw a banner.
+        var now = Date.now();
+        bodyTags.forEach(function (t, k) { if (now - t > BODY_TTL_MS) bodyTags.delete(k); });
+        if (!stub.body && bodyTags.has(stub.tag)) return stub;
+        if (stub.body) bodyTags.set(stub.tag, now);
+        stub._emitted = true;
+        stub._emitAt = now;
+        liveByTag.set(stub.tag, stub);
+        resolveIcon(stub.icon).then(function (icon) {
+          emit({ title: stub.title, body: stub.body, tag: stub.tag, icon: icon });
+        });
+        return stub;
+      };
+      window.__karereConstructNotif = construct;
+    }
+
+    if (hasNotif && !notifDone) {
+      var P = new Proxy(Orig, {
+        construct: function (_t, a) { return construct(a[0], a[1], false); },
+        get: function (t, p) {
+          var v = Reflect.get(t, p, t);
+          return p === "requestPermission" && typeof v === "function" ? v.bind(t) : v;
+        },
+        set: function (t, p, v) { return Reflect.set(t, p, v, t); },
+        has: function (t, p) { return Reflect.has(t, p); },
+      });
+      try {
+        Object.defineProperty(window, "Notification", { configurable: true, writable: true, value: P });
+      } catch (e) { window.Notification = P; }
+      window.__karereNotifProxy = P;
+    }
+
+    if (hasSwShow && !swDone) {
+      var swShow = function (title, opts) {
+        construct(title, opts, true);
+        return Promise.resolve();
+      };
+      swShow.__karere = true;
+      try {
+        Object.defineProperty(swProto, "showNotification", { configurable: true, writable: true, value: swShow });
+      } catch (e) { swProto.showNotification = swShow; }
+
+      if (typeof swProto.getNotifications === "function" && !swProto.getNotifications.__karere) {
+        var origGet = swProto.getNotifications.__karereOrigGet || swProto.getNotifications;
+        var swGet = function (filter) {
+          var nativePromise;
+          try {
+            nativePromise = Promise.resolve(origGet.apply(this, arguments)).catch(function () { return []; });
+          } catch (e) {
+            nativePromise = Promise.resolve([]);
+          }
+          return nativePromise.then(function (list) {
+            var out = Array.isArray(list) ? list.slice() : [];
+            var tagFilter = filter && filter.tag != null ? String(filter.tag) : null;
+            liveByTag.forEach(function (s) {
+              if (s._fromSw && !s._closed && (tagFilter === null || s.tag === tagFilter)) {
+                out.push(s);
+              }
+            });
+            return out;
+          });
+        };
+        swGet.__karere = true;
+        swGet.__karereOrigGet = origGet;
+        try {
+          Object.defineProperty(swProto, "getNotifications", { configurable: true, writable: true, value: swGet });
+        } catch (e) { swProto.getNotifications = swGet; }
+      }
+    }
+
     window.__karereNotifPatched = true;
 
     window.__karereCloseNotif = function (tag) { var s = liveByTag.get(String(tag)); if (s) s._close(false); };
@@ -778,4 +895,76 @@ fn json_msg_sess(id: u32, method: &str, params: &str, session: &str) -> String {
 
 fn json_string(s: &str) -> String {
     serde_json::Value::String(s.to_owned()).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn console_payload_extracts_notification_marker() {
+        let v = json!({
+            "params": {
+                "args": [
+                    { "type": "string", "value": "__KARERE_NOTIF__:{\"title\":\"Alice\"}" }
+                ]
+            }
+        });
+        assert_eq!(
+            console_payload(&v).as_deref(),
+            Some("{\"title\":\"Alice\"}")
+        );
+    }
+
+    #[test]
+    fn console_payload_ignores_non_strings_and_unrelated_logs() {
+        let non_str = json!({
+            "params": {
+                "args": [
+                    { "type": "number", "value": 42 },
+                    { "type": "string", "value": "hello world" }
+                ]
+            }
+        });
+        assert_eq!(console_payload(&non_str), None);
+
+        let second_arg = json!({
+            "params": {
+                "args": [
+                    { "type": "string", "value": "prefix" },
+                    { "type": "string", "value": "__KARERE_NOTIF__:{\"tag\":\"t1\"}" }
+                ]
+            }
+        });
+        assert_eq!(
+            console_payload(&second_arg).as_deref(),
+            Some("{\"tag\":\"t1\"}")
+        );
+    }
+
+    #[test]
+    fn marker_trusted_checks_main_frame_and_sw_sessions() {
+        let mut st = State::new("acct-1".to_owned());
+        st.main_frame_id = Some("main-frame".to_owned());
+        st.default_contexts.insert(10, "main-frame".to_owned());
+        st.default_contexts.insert(11, "sub-frame".to_owned());
+        st.sw_sessions.insert("sw-sess-1".to_owned());
+
+        let main_ev = json!({ "params": { "executionContextId": 10 } });
+        let sub_ev = json!({ "params": { "executionContextId": 11 } });
+        let unknown_ev = json!({ "params": { "executionContextId": 99 } });
+        let missing_ctx = json!({ "params": {} });
+
+        assert!(marker_trusted(&st, None, &main_ev));
+        assert!(!marker_trusted(&st, None, &sub_ev));
+        assert!(!marker_trusted(&st, None, &unknown_ev));
+        assert!(!marker_trusted(&st, None, &missing_ctx));
+
+        assert!(marker_trusted(&st, Some("sw-sess-1"), &missing_ctx));
+        assert!(!marker_trusted(&st, Some("unknown-sess"), &main_ev));
+
+        st.main_frame_id = None;
+        assert!(!marker_trusted(&st, None, &main_ev));
+    }
 }
