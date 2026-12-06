@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.6.5] - 2026-12-06
+
+### Fixed
+- **Page-realm `ServiceWorkerRegistration.showNotification` bypassed Karere (#216)**: intercept `ServiceWorkerRegistration.prototype.showNotification` and `getNotifications` in the page realm (not only inside the service worker), so page-originated service-worker notifications are routed through Karere's portal pipeline instead of being dropped inside the Flatpak sandbox.
+- **Stalled notification icon fetches (#216)**: bound avatar `fetch()` + `FileReader` resolution in both the page and service-worker bridges to 1.5 s with `AbortController`, falling back to the app icon rather than silently dropping the notification.
+- **Notification shim double-wrapping and proxy binding (#216)**: prevent the renderer fallback observer (`10-notification-observer.js`) from overwriting CDP's `PAGE_PATCH`, and bind `Notification.requestPermission` to the underlying constructor on the proxy.
+
 ## [4.6.4] - 2026-11-27
 
 ### Added

@@ -102,6 +102,15 @@
   <translation type="gettext">karere</translation>
 
   <releases>
+    <release version="4.6.5" date="2026-12-06">
+      <description translate="no">
+        <ul>
+          <li>Intercepted page-originated ServiceWorkerRegistration.showNotification calls so they route through Karere's notification portal bridge instead of being dropped inside the Flatpak sandbox (#216).</li>
+          <li>Added a 1.5-second timeout fallback when fetching notification avatars so stalled icon requests never drop a desktop banner (#216).</li>
+          <li>Prevented the fallback notification observer from overwriting the CDP bridge and fixed Notification.requestPermission proxy binding (#216).</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.6.4" date="2026-11-27">
       <description translate="no">
         <ul>
