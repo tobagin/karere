@@ -76,6 +76,18 @@ impl KarereWindow {
         self.imp().toast_overlay.add_toast(adw::Toast::new(text));
     }
 
+    /// Whether the main web view is currently using accelerated shared-texture
+    /// OSR (respects both the GL probe and any runtime software fallback).
+    pub fn shared_texture_enabled(&self) -> bool {
+        self.imp()
+            .web_view
+            .borrow()
+            .as_ref()
+            .map_or_else(crate::web_view::accel_osr_enabled, |w| {
+                w.shared_texture_enabled()
+            })
+    }
+
     /// Run `script` in `account_id`'s browser, foreground or not (notification
     /// click routing for a specific account).
     pub fn run_account_js(&self, account_id: &str, script: &str) {
@@ -267,8 +279,9 @@ mod imp {
                 self,
                 move |win| {
                     // First, so CEF work requested by the re-show below is
-                    // already under the normal backstop.
-                    crate::cef_pump::set_idle_mode(!win.is_visible());
+                    // already under the normal backstop (also stays active while
+                    // a detached call popup window is still visible).
+                    crate::application::sync_pump_idle_mode();
                     crate::tray::set_window_visible(win.is_visible());
                     if let Some(web) = this.web_view.borrow().as_ref() {
                         web.set_window_visible(win.is_visible());
@@ -285,7 +298,7 @@ mod imp {
                 }
             ));
             crate::tray::set_window_visible(window.is_visible());
-            crate::cef_pump::set_idle_mode(!window.is_visible());
+            crate::application::sync_pump_idle_mode();
         }
     }
 
@@ -1426,11 +1439,14 @@ mod imp {
                 return; // teardown already in flight
             }
             self.closing.set(true);
-            // Held so the wait below also covers the DevTools browser.
+            // Held so the wait below also covers the DevTools browser and any
+            // open secondary popup windows.
             let devtools = self.devtools_view.borrow().clone();
             self.close_devtools();
+            crate::popup_window::close_all_for_quit();
             let web_opt = self.web_view.borrow().clone();
             let Some(web) = web_opt else {
+                crate::popup_window::destroy_all_remaining();
                 self.obj().destroy();
                 return;
             };
@@ -1446,14 +1462,17 @@ mod imp {
                     return glib::ControlFlow::Break;
                 };
                 let closed = web_weak.upgrade().is_none_or(|web| web.is_browser_closed())
-                    && devtools.as_ref().is_none_or(|dv| dv.is_browser_closed());
+                    && devtools.as_ref().is_none_or(|dv| dv.is_browser_closed())
+                    && crate::popup_window::all_closed();
                 if closed {
+                    crate::popup_window::destroy_all_remaining();
                     win.destroy();
                     glib::ControlFlow::Break
                 } else if started.elapsed() >= CLOSE_TIMEOUT {
                     log::warn!(
                         "quit: browsers did not report closed within {CLOSE_TIMEOUT:?}; tearing down anyway"
                     );
+                    crate::popup_window::destroy_all_remaining();
                     win.destroy();
                     glib::ControlFlow::Break
                 } else {

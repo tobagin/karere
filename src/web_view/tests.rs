@@ -48,7 +48,11 @@ fn gles_contract_is_shared_by_main_and_devtools_views() {
         return;
     }
 
-    for view in [KarereWebView::new(), KarereWebView::new_devtools()] {
+    for view in [
+        KarereWebView::new(),
+        KarereWebView::new_devtools(),
+        KarereWebView::new_popup((800, 600), true),
+    ] {
         assert!(!view.is_realized());
         assert_eq!(view.allowed_apis(), gtk::gdk::GLAPI::GLES);
         assert!(
@@ -107,6 +111,7 @@ fn gles_contract_is_shared_by_main_and_devtools_views() {
     window.destroy();
 
     assert_rejected_accelerated_frame_restarts_pool_then_renders_cpu_callback();
+    assert_popup_view_skips_account_pool_and_software_fallback();
 }
 
 /// A browser prewarmed on CPU OSR before the GPU probe never sends an
@@ -225,5 +230,40 @@ fn assert_rejected_accelerated_frame_restarts_pool_then_renders_cpu_callback() {
         (1, 1)
     );
 
+    window.destroy();
+}
+
+fn assert_popup_view_skips_account_pool_and_software_fallback() {
+    use std::sync::atomic::Ordering;
+
+    let view = KarereWebView::new_popup((640, 480), false);
+    let imp = view.imp();
+    imp.suppress_browser_creation.store(true, Ordering::Release);
+    assert!(imp.popup.load(Ordering::Relaxed));
+    assert!(imp.window_visible.load(Ordering::Relaxed));
+    assert!(imp.software_osr_forced.load(Ordering::Acquire));
+    assert!(!view.shared_texture_enabled());
+    assert!(view.shared().lock().is_popup);
+
+    // Realizing a popup view must not call bootstrap_pool() / spawn_all_accounts().
+    let window = gtk::Window::builder()
+        .default_width(640)
+        .default_height(480)
+        .child(&view)
+        .build();
+    window.present();
+    while gtk::glib::MainContext::default().iteration(false) {}
+    assert!(
+        imp.fallback_test_events.borrow().is_empty(),
+        "popup view realize must not spawn account-pool browsers"
+    );
+
+    // Software fallback must never tear down or spawn the account pool on a popup.
+    imp.schedule_software_osr_fallback();
+    while gtk::glib::MainContext::default().iteration(false) {}
+    assert!(
+        imp.fallback_test_events.borrow().is_empty(),
+        "popup view must not trigger pool close/create on software fallback"
+    );
     window.destroy();
 }

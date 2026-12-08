@@ -97,7 +97,7 @@ wrap_load_handler! {
             // early to stick. Auto-correct IS pushed here (page `window` reset on
             // navigation).
             if let Some(browser) = browser {
-                apply_autocorrect_from_settings(browser);
+                let is_popup = self.handler.shared.lock().is_popup;
                 // `shared.size` is physical (#158); the integer display scale also
                 // folds into the page zoom that emulates the HiDPI buffer.
                 let (width_logical, display_scale) = {
@@ -107,6 +107,8 @@ wrap_load_handler! {
                 };
                 // M18 4.1: restore this account's persisted zoom (floor-lifted),
                 // scaled up by the display scale to fill the physical buffer.
+                // Popup views have no account id and still get display-scale
+                // compensation so HiDPI rendering stays 1:1.
                 crate::web_view::apply_zoom_from_account(browser, display_scale);
                 log::trace!(
                     "coord: J7 load_end browser_id={} display_scale={:.3} width_logical={}",
@@ -114,16 +116,19 @@ wrap_load_handler! {
                     display_scale,
                     width_logical
                 );
-                // M21: inject the mobile-responsive script when the layout is
-                // mobile for the current window width. Mirrors v3's inject-on-load.
-                crate::web_view::apply_mobile_layout(browser, width_logical);
-                // M14x: push the notif-sound mute flag so the bundle hook
-                // silences WhatsApp's ding when sounds are off (page `window`
-                // reset on navigation).
-                crate::web_view::apply_notif_sound_from_settings(browser);
-                // J2: English-only autocorrect follows the spellcheck language.
-                let (_, langs) = resolve_spellcheck_settings();
-                crate::web_view::apply_autocorrect_language(browser, &langs);
+                if !is_popup {
+                    apply_autocorrect_from_settings(browser);
+                    // M21: inject the mobile-responsive script when the layout is
+                    // mobile for the current window width. Mirrors v3's inject-on-load.
+                    crate::web_view::apply_mobile_layout(browser, width_logical);
+                    // M14x: push the notif-sound mute flag so the bundle hook
+                    // silences WhatsApp's ding when sounds are off (page `window`
+                    // reset on navigation).
+                    crate::web_view::apply_notif_sound_from_settings(browser);
+                    // J2: English-only autocorrect follows the spellcheck language.
+                    let (_, langs) = resolve_spellcheck_settings();
+                    crate::web_view::apply_autocorrect_language(browser, &langs);
+                }
                 // F9: user stylesheet, re-injected on every load.
                 let on_whatsapp = browser
                     .main_frame()
@@ -151,8 +156,8 @@ wrap_load_handler! {
                 return;
             }
             // Only the main-frame load drives retries + offline overlay; a
-            // failing subframe must not reload the page.
-            if !is_main {
+            // failing subframe or transient popup must not enter a retry loop.
+            if !is_main || self.handler.shared.lock().is_popup {
                 return;
             }
             // Backoff: 500 ms, 1000 ms, 2000 ms, … capped at 60 s.

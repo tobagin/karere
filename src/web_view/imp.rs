@@ -51,6 +51,10 @@ pub struct KarereWebView {
     pub pending_url: Mutex<Option<String>>,
     /// Set for the embedded DevTools view; selects the permissive client.
     pub devtools: AtomicBool,
+    /// Set for a secondary popup view (e.g. detached WhatsApp call): skips
+    /// account-pool bootstrap on realize, mobile-layout reloads, and software
+    /// fallback pool restarts because CEF creates its browser directly.
+    pub popup: AtomicBool,
     /// One-way runtime kill switch for this widget's accelerated OSR browsers.
     /// A rejected DMA-BUF flips it before the browser pool is recreated, so CEF
     /// resumes delivering CPU `on_paint` frames instead of repeatedly exporting
@@ -322,7 +326,7 @@ impl WidgetImpl for KarereWebView {
             widget.set_error(None);
             self.software_present.store(true, Ordering::Relaxed);
             NO_GL.store(true, Ordering::Relaxed);
-            self.bootstrap_pool();
+            self.on_realize_ready();
             return;
         }
         if let Some(context) = widget.context() {
@@ -343,7 +347,7 @@ impl WidgetImpl for KarereWebView {
         // The one point where this GLArea's context is known current and
         // before any browser of a visible start is created. (I6)
         probe_accel_osr();
-        self.bootstrap_pool();
+        self.on_realize_ready();
     }
 
     fn unrealize(&self) {
@@ -388,6 +392,8 @@ impl WidgetImpl for KarereWebView {
         // and `on_load_end` re-injects (or not) — debounced, so dragging
         // across the threshold reloads once at the end, not per frame.
         if width > 0
+            && !self.popup.load(Ordering::Relaxed)
+            && !self.devtools.load(Ordering::Relaxed)
             && let Some(browser) = resolved_browser(self)
             && super::mobile_layout_mismatch(browser.identifier(), width)
         {
@@ -427,6 +433,28 @@ impl GLAreaImpl for KarereWebView {
 // ---- public-from-parent helpers ------------------------------------
 
 impl KarereWebView {
+    /// Post-realize hook: account/DevTools views bootstrap their browser pool;
+    /// popup views receive their browser from CEF and only need to sync size +
+    /// repaint if adoption already happened before realize.
+    fn on_realize_ready(&self) {
+        if !self.popup.load(Ordering::Relaxed) {
+            self.bootstrap_pool();
+            return;
+        }
+        let widget = self.obj();
+        self.sync_viewport(widget.width(), widget.height(), "popup_realize");
+        if let Some(browser) = resolved_browser(self) {
+            if let Some(host) = browser.host() {
+                host.was_hidden(i32::from(!self.window_visible.load(Ordering::Relaxed)));
+                host.notify_screen_info_changed();
+                host.was_resized();
+                super::apply_zoom_from_account(&browser, self.display_scale());
+                host.invalidate(cef::PaintElementType::VIEW);
+            }
+            widget.queue_render();
+        }
+    }
+
     pub fn load_url(&self, url: &str) {
         if let Some(browser) = self.browser.lock().as_ref()
             && let Some(frame) = browser.main_frame()

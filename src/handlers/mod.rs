@@ -154,6 +154,10 @@ pub struct SharedState {
     /// view to start the GTK drag (from an idle, never inside the CEF
     /// callback). While set, further drags are refused.
     pub drag_out: Option<render::DragOut>,
+    /// True when this view hosts a secondary CEF popup window (e.g. detached
+    /// WhatsApp video call). Disables mobile-layout injection, offline retry
+    /// loops, and main-window crash toasts.
+    pub is_popup: bool,
 }
 
 pub type SharedRef = Arc<Mutex<SharedState>>;

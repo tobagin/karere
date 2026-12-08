@@ -71,6 +71,12 @@ impl KarereWebView {
     /// `shared_texture_enabled` is immutable after browser creation, so dropping
     /// only the failed accelerated frame cannot restore CPU `on_paint` delivery.
     fn restart_with_software_osr(&self) {
+        if self.popup.load(Ordering::Relaxed) {
+            // Popup browsers belong to their opener's JS context and cannot be
+            // recreated from scratch via spawn_all_accounts.
+            log::warn!("accelerated OSR fallback ignored on popup view");
+            return;
+        }
         log::warn!("accelerated OSR disabled for this view; recreating browsers for CPU paint");
         let is_devtools = self.devtools.load(Ordering::Relaxed);
         // Keep account contexts that were already initializing. Their callbacks
@@ -93,6 +99,10 @@ impl KarereWebView {
     }
 
     pub(super) fn schedule_software_osr_fallback(&self) {
+        if self.popup.load(Ordering::Relaxed) {
+            log::warn!("accelerated OSR import failed on popup view; keeping popup browser");
+            return;
+        }
         if !self.force_software_osr() {
             return;
         }
@@ -109,6 +119,9 @@ impl KarereWebView {
     /// Arm a deadline whenever a visible foreground still has no accelerated
     /// frame; when it passes, recreate the browsers for CPU paint.
     pub(super) fn watch_first_accel_frame(&self) {
+        if self.popup.load(Ordering::Relaxed) {
+            return;
+        }
         if let Some(watch) = self.first_accel_watch.borrow_mut().take() {
             watch.remove();
         }
@@ -400,6 +413,37 @@ impl KarereWebView {
         self.apply_audio_mute();
     }
 
+    /// Adopt a CEF-created popup browser into this dedicated popup view.
+    pub(super) fn adopt_popup_browser(
+        &self,
+        browser: Browser,
+        life: ShellLifeSpanHandler,
+        shared_textures: bool,
+    ) {
+        if shared_textures {
+            self.accel_browser_ids.lock().insert(browser.identifier());
+        }
+        self.adopt_foreground(None, browser, life);
+    }
+
+    /// Clear popup browser references after `on_before_close` so GTK teardown
+    /// (`unrealize`) does not send a duplicate `close_browser`.
+    pub(super) fn detach_popup_browser(&self) {
+        self.cancel_context_menu();
+        let id = self.browser_id.swap(0, Ordering::Relaxed);
+        if id != 0 {
+            super::unregister_context_menu_widget(id);
+        }
+        self.accel_browser_ids.lock().clear();
+        *self.browser.lock() = None;
+        *self.life_span.lock() = None;
+        if let Some(shared) = self.shared.lock().as_ref() {
+            let mut s = shared.lock();
+            s.foreground_browser_id = 0;
+            s.popup = Default::default();
+        }
+    }
+
     /// Make `browser` the foreground: cache it for input/render, publish its CEF
     /// id for paint gating, register it in the context-menu registry, and show it.
     fn adopt_foreground(
@@ -494,10 +538,12 @@ impl KarereWebView {
         }
         self.watch_first_accel_frame();
         self.obj().queue_render();
-        self.apply_audio_mute();
-        // A background account may have loaded at another width; bring
-        // its layout in line now that it is the one on screen. (D5)
-        self.schedule_mobile_layout_check();
+        if !self.popup.load(Ordering::Relaxed) {
+            self.apply_audio_mute();
+            // A background account may have loaded at another width; bring
+            // its layout in line now that it is the one on screen. (D5)
+            self.schedule_mobile_layout_check();
+        }
     }
 
     /// Switch the foreground to the account `new_id`, pausing the previous

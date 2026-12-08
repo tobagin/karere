@@ -50,9 +50,10 @@ wrap_app! {
                 append_spellcheck_switches(cmd);
                 append_screen_reader_switches(cmd);
             }
-            // DocumentPictureInPictureAPI: WhatsApp's "open call in another
-            // window" can't be hosted by the OSR shell (dropped call + blank
-            // view); disabling keeps the call in the main webview. Always on.
+            // DocumentPictureInPictureAPI: CEF OSR doesn't host Document PiP
+            // directly; disabling makes WhatsApp fall back to window.open()
+            // (`/call/popout`), which `popup_window` hosts in a secondary OSR
+            // GTK window. Always on.
             // (Same switch name can't be appended twice — CEF's CommandLine map
             // overwrites — so the debug PNA/LNA disables are merged into this one
             // value below.)
@@ -113,9 +114,8 @@ wrap_app! {
                 Some(&"disable-features".into()),
                 Some(&disabled.as_str().into()),
             );
-            // ^ DocumentPictureInPictureAPI: WhatsApp's "open call in another
-            // window" can't be hosted by the OSR shell (dropped call + blank
-            // view); disabling keeps the call in the main webview.
+            // ^ DocumentPictureInPictureAPI: disabled so WhatsApp uses the
+            // window.open() fallback hosted by `popup_window`.
             // Do NOT disable SystemNotifications/NativeNotifications: that makes
             // Chromium show its own in-window popup instead of suppressing.
             // Notifications are suppressed in the SW/Notification shim (it never

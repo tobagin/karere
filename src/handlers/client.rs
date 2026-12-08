@@ -74,12 +74,14 @@ mod generated_client {
         ) -> ::std::os::raw::c_int {
             use crate::ipc::{IpcError, RendererMessage};
             let Some(message) = message else { return 0 };
-            // Only the WhatsApp Web main frame may drive the bridge; drop
-            // anything else (other origins, subframes) as handled.
-            let from_whatsapp = frame.as_ref().is_some_and(|f| {
-                let url = CefString::from(&f.url()).to_string();
-                f.is_main() == 1 && crate::handlers::request::is_whatsapp_web(&url)
-            });
+            // Only the primary WhatsApp Web main frame may drive the bridge;
+            // drop anything else (popup windows, other origins, subframes).
+            let is_popup = browser.as_ref().is_some_and(|b| b.is_popup() != 0);
+            let from_whatsapp = !is_popup
+                && frame.as_ref().is_some_and(|f| {
+                    let url = CefString::from(&f.url()).to_string();
+                    f.is_main() == 1 && crate::handlers::request::is_whatsapp_web(&url)
+                });
             if !from_whatsapp {
                 log::debug!("browser: dropped renderer message from a non-WhatsApp frame");
                 return 1;
@@ -519,17 +521,27 @@ fn write_host_clipboard_image(base64_png: &str) {
 
 impl ClientBuilder {
     pub fn build_for(shared: SharedRef) -> (Client, ShellLifeSpanHandler) {
-        Self::build_inner(shared, false)
+        Self::build_inner(shared, false, ShellLifeSpanHandler::new())
     }
 
     /// Client for the embedded DevTools view: identical, except the request
     /// handler keeps every navigation in-view (DevTools frontend, not routed out).
     pub fn build_devtools_for(shared: SharedRef) -> (Client, ShellLifeSpanHandler) {
-        Self::build_inner(shared, true)
+        Self::build_inner(shared, true, ShellLifeSpanHandler::new())
     }
 
-    fn build_inner(shared: SharedRef, permissive: bool) -> (Client, ShellLifeSpanHandler) {
-        let life = ShellLifeSpanHandler::new();
+    /// Client for a secondary OSR popup window (e.g. detached WhatsApp call):
+    /// keeps the standard WhatsApp request policy (external links still open in
+    /// the default browser) and routes lifecycle events through `popup_window`.
+    pub fn build_popup_for(shared: SharedRef, popup_token: u64) -> (Client, ShellLifeSpanHandler) {
+        Self::build_inner(shared, false, ShellLifeSpanHandler::new_popup(popup_token))
+    }
+
+    fn build_inner(
+        shared: SharedRef,
+        permissive: bool,
+        life: ShellLifeSpanHandler,
+    ) -> (Client, ShellLifeSpanHandler) {
         let request = if permissive {
             ShellRequestHandler::new_permissive(shared.clone())
         } else {

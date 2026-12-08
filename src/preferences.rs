@@ -80,15 +80,12 @@ fn bind_switch(settings: &gio::Settings, key: &str, row: &adw::SwitchRow) {
         .build();
 }
 
-/// The active window's live webview, if any.
+/// The primary window's live webview, if any.
 fn active_web_view() -> Option<crate::web_view::KarereWebView> {
     let app = gio::Application::default()?
         .downcast::<gtk::Application>()
         .ok()?;
-    let win = app
-        .active_window()?
-        .downcast::<crate::window::KarereWindow>()
-        .ok()?;
+    let win = crate::application::main_window(&app)?;
     win.imp().web_view.borrow().clone()
 }
 

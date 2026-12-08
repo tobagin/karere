@@ -51,11 +51,18 @@ pub(crate) fn zoom_floor() -> f64 {
 pub(crate) fn apply_zoom_from_account(browser: &cef::Browser, display_scale: f64) {
     use cef::{ImplBrowser, ImplBrowserHost};
     let Some(id) = crate::accounts::account_for_browser(browser.identifier()) else {
+        // Non-account browsers (popup windows, DevTools) still paint into a
+        // physical view rect, so apply the display-scale term at 100 % zoom (#158).
+        let cef_level = host_zoom_level(1.0, display_scale);
         log::trace!(
-            "coord: J7 apply_zoom account=none browser_id={} display_scale={:.3} (uncompensated)",
+            "coord: J7 apply_zoom account=none browser_id={} display_scale={:.3} cef_level={:.3}",
             browser.identifier(),
-            display_scale
+            display_scale,
+            cef_level
         );
+        if let Some(host) = browser.host() {
+            host.set_zoom_level(cef_level);
+        }
         return;
     };
     let persisted = crate::accounts::manager()

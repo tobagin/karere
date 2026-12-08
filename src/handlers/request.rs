@@ -118,6 +118,9 @@ wrap_request_handler! {
             _error_string: Option<&CefString>,
         ) {
             log::warn!("renderer process terminated");
+            if self.handler.shared.lock().is_popup {
+                return;
+            }
             let now = Instant::now();
             let storm = {
                 let mut s = self.handler.shared.lock();
@@ -240,6 +243,14 @@ pub(crate) fn is_whatsapp_web(url: &str) -> bool {
 
 const WHATSAPP_WEB_HOST: &str = "web.whatsapp.com";
 
+/// Whether `url` is a `blob:` URL scoped to the WhatsApp Web origin.
+pub(crate) fn is_whatsapp_blob(url: &str) -> bool {
+    scheme_of(url).as_deref() == Some("blob")
+        && url
+            .get("blob:".len()..)
+            .is_some_and(is_whatsapp_web)
+}
+
 /// Top-frame policy: WhatsApp Web, plus the internal pages CEF itself puts in
 /// the top frame (`about:blank`, error pages) and same-origin blobs.
 fn is_in_shell(url: &str) -> bool {
@@ -248,7 +259,7 @@ fn is_in_shell(url: &str) -> bool {
     }
     match scheme_of(url).as_deref() {
         Some("chrome-error") => true,
-        Some("blob") => is_whatsapp_web(&url["blob:".len()..]),
+        Some("blob") => is_whatsapp_blob(url),
         _ => false,
     }
 }
@@ -337,6 +348,9 @@ mod tests {
         assert!(is_in_shell("about:blank"));
         assert!(is_in_shell("chrome-error://chromewebdata/"));
         assert!(is_in_shell("blob:https://web.whatsapp.com/1234-abcd"));
+        assert!(is_whatsapp_blob("blob:https://web.whatsapp.com/1234-abcd"));
+        assert!(!is_whatsapp_blob("blob:https://evil.example/1234"));
+        assert!(!is_whatsapp_blob("https://web.whatsapp.com/"));
         assert!(!is_in_shell("blob:https://evil.example/1234"));
         assert!(!is_in_shell("about:srcdoc"));
     }

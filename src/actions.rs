@@ -45,12 +45,12 @@ fn register_quit(app: &KarereApplication) {
         #[weak]
         app,
         move |_, _| {
-            // A hidden window may not be "active" — fall back to the window list. (#175)
-            if let Some(win) = crate::application::any_window(&app)
-                .and_downcast::<crate::window::KarereWindow>()
-            {
+            // A hidden main window may not be "active", or a popup window may be
+            // focused — always route quit through the primary KarereWindow. (#175, #217)
+            if let Some(win) = crate::application::main_window(&app) {
                 win.quit_now();
             } else {
+                crate::popup_window::destroy_all_remaining();
                 app.quit();
             }
         }
@@ -66,7 +66,7 @@ fn register_present_window(app: &KarereApplication) {
         #[weak]
         app,
         move |_, _| {
-            let Some(win) = crate::application::any_window(&app) else {
+            let Some(win) = crate::application::main_window(&app) else {
                 log::warn!("app.present-window: no window to present");
                 return;
             };
@@ -192,8 +192,7 @@ fn register_copy_diagnostics(app: &KarereApplication) {
         display.clipboard().set_text(&collect_diagnostics());
         if let Some(win) = gio::Application::default()
             .and_then(|a| a.downcast::<gtk::Application>().ok())
-            .and_then(|a| a.active_window())
-            .and_then(|w| w.downcast::<crate::window::KarereWindow>().ok())
+            .and_then(|a| crate::application::main_window(&a))
         {
             win.show_toast(&gettextrs::gettext("Diagnostic info copied"));
         }
@@ -373,11 +372,11 @@ fn register_notification_clicked(app: &KarereApplication) {
                 log::warn!("notification-clicked: malformed target");
                 return;
             };
-            let Some(win) = crate::application::any_window(&app) else {
+            let Some(kw) = crate::application::main_window(&app) else {
                 log::warn!("notification-clicked: no window to raise");
                 return;
             };
-            win.present();
+            kw.present();
             // Withdraw the clicked banner and drop it from the tracker before
             // the switch, so the switch's withdraw pass does not close the stub
             // the click is about to activate.
@@ -387,16 +386,14 @@ fn register_notification_clicked(app: &KarereApplication) {
                 // Account removed since the banner was shown: just raise.
                 return;
             }
-            if let Some(kw) = win.downcast_ref::<crate::window::KarereWindow>() {
-                if mgr.active().is_none_or(|a| a.id != account_id) {
-                    kw.switch_account(&account_id);
-                }
-                let script = format!(
-                    "window.__karereActivateNotif({})",
-                    crate::notifications::js_string(&tag)
-                );
-                kw.run_account_js(&account_id, &script);
+            if mgr.active().is_none_or(|a| a.id != account_id) {
+                kw.switch_account(&account_id);
             }
+            let script = format!(
+                "window.__karereActivateNotif({})",
+                crate::notifications::js_string(&tag)
+            );
+            kw.run_account_js(&account_id, &script);
         }
     ));
     app.add_action(&action);
@@ -486,15 +483,13 @@ fn register_switch_account(app: &KarereApplication) {
             if id.is_empty() {
                 return;
             }
-            let Some(win) = crate::application::any_window(&app) else {
+            let Some(win) = crate::application::main_window(&app) else {
                 return;
             };
             // Always surface (never toggle): "show this account", not "toggle".
             win.set_visible(true);
             win.present();
-            if let Some(win) = win.downcast_ref::<crate::window::KarereWindow>() {
-                win.switch_account(id);
-            }
+            win.switch_account(id);
         }
     ));
     app.add_action(&action);
@@ -637,8 +632,7 @@ fn revert_autostart_setting(denied: bool) {
         }
         let win = gio::Application::default()
             .and_downcast::<gtk::Application>()
-            .and_then(|app| crate::application::any_window(&app))
-            .and_downcast::<crate::window::KarereWindow>();
+            .and_then(|app| crate::application::main_window(&app));
         if let Some(win) = win {
             win.show_toast(&if denied {
                 gettextrs::gettext(

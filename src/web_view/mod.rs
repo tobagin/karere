@@ -55,6 +55,55 @@ impl KarereWebView {
         obj
     }
 
+    /// Dedicated view for a CEF-created secondary popup window (e.g. detached
+    /// WhatsApp video call). Skips account-pool spawning on realize; CEF hands
+    /// us the browser via `adopt_popup_browser` in `on_after_created`.
+    pub fn new_popup(initial_logical_size: (i32, i32), allow_accel_osr: bool) -> Self {
+        use gtk::prelude::WidgetExt;
+        use std::sync::atomic::Ordering;
+
+        let obj: Self = glib::Object::new();
+        let imp = obj.imp();
+        imp.popup.store(true, Ordering::Relaxed);
+        imp.window_visible.store(true, Ordering::Relaxed);
+        if !allow_accel_osr {
+            imp.software_osr_forced.store(true, Ordering::Release);
+        }
+        let scale = obj.scale_factor().max(1) as f32;
+        if let Some(shared) = imp.shared.lock().as_ref() {
+            let mut s = shared.lock();
+            s.is_popup = true;
+            s.scale_factor = scale;
+            s.size = (
+                (initial_logical_size.0.max(1) as f32 * scale).round() as i32,
+                (initial_logical_size.1.max(1) as f32 * scale).round() as i32,
+            );
+        }
+        obj
+    }
+
+    /// Adopt a CEF-created popup browser once `on_after_created` fires.
+    pub fn adopt_popup_browser(
+        &self,
+        browser: cef::Browser,
+        life: crate::handlers::life_span::ShellLifeSpanHandler,
+        shared_textures: bool,
+    ) {
+        self.imp()
+            .adopt_popup_browser(browser, life, shared_textures);
+    }
+
+    /// Release popup browser references after `on_before_close`.
+    pub fn detach_popup_browser(&self) {
+        self.imp().detach_popup_browser();
+    }
+
+    /// Whether new browsers associated with this view should request shared
+    /// textures (respects both the GL probe and any runtime software fallback).
+    pub fn shared_texture_enabled(&self) -> bool {
+        self.imp().shared_texture_enabled_for_browser()
+    }
+
     pub fn load_url(&self, url: &str) {
         self.imp().load_url(url);
     }
@@ -240,6 +289,11 @@ impl KarereWebView {
             .is_some_and(|l| !l.state.lock().closed);
         closing.is_empty() && !current_open
     }
+}
+
+/// Whether accelerated OSR is currently available process-wide.
+pub(crate) fn accel_osr_enabled() -> bool {
+    gl::accel_osr_enabled()
 }
 
 /// Apply the cursor / IM focus / accessibility-tree requests pending in `area`'s

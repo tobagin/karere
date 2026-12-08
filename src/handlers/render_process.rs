@@ -11,9 +11,9 @@
 use std::os::raw::c_int;
 
 use cef::{
-    Browser, CefString, Frame, ImplFrame, ImplRenderProcessHandler, ImplV8Context, ImplV8Handler,
-    ImplV8Value, ProcessId, ProcessMessage, RenderProcessHandler, V8Context, V8Handler,
-    V8Propertyattribute, V8Value, WrapRenderProcessHandler, WrapV8Handler, rc::Rc,
+    Browser, CefString, Frame, ImplBrowser, ImplFrame, ImplRenderProcessHandler, ImplV8Context,
+    ImplV8Handler, ImplV8Value, ProcessId, ProcessMessage, RenderProcessHandler, V8Context,
+    V8Handler, V8Propertyattribute, V8Value, WrapRenderProcessHandler, WrapV8Handler, rc::Rc,
     v8_context_get_current_context, v8_value_create_function, wrap_render_process_handler,
     wrap_v8_handler,
 };
@@ -42,14 +42,16 @@ wrap_render_process_handler! {
 
         fn on_context_created(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             context: Option<&mut V8Context>,
         ) {
-            // Bridge + bundle only for the WhatsApp Web main frame. Any other
-            // top-frame document (DevTools, `--url` targets, error pages) gets
-            // neither.
-            if !frame.as_ref().is_some_and(|f| is_bridge_frame(f)) {
+            // Bridge + bundle only for the main account WhatsApp Web frame.
+            // Popup windows (e.g. detached calls), DevTools, `--url` targets,
+            // and error pages get neither.
+            if browser.as_ref().is_some_and(|b| b.is_popup() != 0)
+                || !frame.as_ref().is_some_and(|f| is_bridge_frame(f))
+            {
                 return;
             }
 

@@ -31,11 +31,9 @@ impl KarereApplication {
     /// Handle one launch (first or forwarded). `link` is a validated WhatsApp
     /// Web URL from a deep link; `background` is the autostart flag.
     pub fn activate_with_url(&self, url: &str, link: Option<&str>, background: bool) {
-        if let Some(win) = any_window(self) {
+        if let Some(win) = main_window(self) {
             if let Some(link) = link {
-                if let Some(kw) = win.downcast_ref::<KarereWindow>() {
-                    kw.load_url(link);
-                }
+                win.load_url(link);
             } else if background {
                 // An autostart launch that finds a running instance must not
                 // pop its window up.
@@ -173,13 +171,30 @@ fn reapply_web_color_scheme_everywhere() {
             }
         }
     }
+    crate::popup_window::reapply_web_color_scheme();
 }
 
-/// The active window, or any window when none is active (a hidden window is
-/// not "active"). (#175)
-pub(crate) fn any_window(app: &impl IsA<gtk::Application>) -> Option<gtk::Window> {
+/// The primary `KarereWindow`, ignoring secondary popup windows (e.g. detached
+/// video calls) even when a popup is currently focused or the main window is
+/// hidden in tray mode. (#175, #217)
+pub(crate) fn main_window(app: &impl IsA<gtk::Application>) -> Option<KarereWindow> {
     app.active_window()
-        .or_else(|| app.windows().into_iter().next())
+        .and_then(|w| w.downcast::<KarereWindow>().ok())
+        .or_else(|| {
+            app.windows()
+                .into_iter()
+                .find_map(|w| w.downcast::<KarereWindow>().ok())
+        })
+}
+
+/// Keep the CEF message pump active while any application window (main or
+/// popup) is visible; enter the 1 s idle backstop only when every window is
+/// hidden.
+pub(crate) fn sync_pump_idle_mode() {
+    let any_visible = gio::Application::default()
+        .and_downcast::<gtk::Application>()
+        .is_some_and(|app| app.windows().iter().any(|w| w.is_visible()));
+    crate::cef_pump::set_idle_mode(!any_visible);
 }
 
 fn register_accels(app: &KarereApplication) {
