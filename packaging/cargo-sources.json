@@ -340,27 +340,27 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/cef/cef-156.4.0+156.0.26.crate",
-        "sha256": "f48d6e78916f115e21933b44c39bd20de0bd25c753fb86b61fb4e2b84b001877",
-        "dest": "cargo/vendor/cef-156.4.0+156.0.26"
+        "url": "https://static.crates.io/crates/cef/cef-156.7.0+156.0.31.crate",
+        "sha256": "292ba28510070fe38679adb866cb0dc2f8b5ccced8fd29e56e561ccda98b8cfb",
+        "dest": "cargo/vendor/cef-156.7.0+156.0.31"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"f48d6e78916f115e21933b44c39bd20de0bd25c753fb86b61fb4e2b84b001877\", \"files\": {}}",
-        "dest": "cargo/vendor/cef-156.4.0+156.0.26",
+        "contents": "{\"package\": \"292ba28510070fe38679adb866cb0dc2f8b5ccced8fd29e56e561ccda98b8cfb\", \"files\": {}}",
+        "dest": "cargo/vendor/cef-156.7.0+156.0.31",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/cef-dll-sys/cef-dll-sys-156.4.0+156.0.26.crate",
-        "sha256": "1a29dddf938de892feea7601d6a8aee3ae2ff8c8d6a3fe30022c1356097fa8e6",
-        "dest": "cargo/vendor/cef-dll-sys-156.4.0+156.0.26"
+        "url": "https://static.crates.io/crates/cef-dll-sys/cef-dll-sys-156.7.0+156.0.31.crate",
+        "sha256": "bdb47aa0db7e12990e90e37f5295ca7ec54446b35142ee8399442b53b9014f56",
+        "dest": "cargo/vendor/cef-dll-sys-156.7.0+156.0.31"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"1a29dddf938de892feea7601d6a8aee3ae2ff8c8d6a3fe30022c1356097fa8e6\", \"files\": {}}",
-        "dest": "cargo/vendor/cef-dll-sys-156.4.0+156.0.26",
+        "contents": "{\"package\": \"bdb47aa0db7e12990e90e37f5295ca7ec54446b35142ee8399442b53b9014f56\", \"files\": {}}",
+        "dest": "cargo/vendor/cef-dll-sys-156.7.0+156.0.31",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -587,14 +587,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/download-cef/download-cef-3.0.0.crate",
-        "sha256": "05ee509499d14dc47da5f824e4bb1bd558ceb259adc5475956265d48787a80da",
-        "dest": "cargo/vendor/download-cef-3.0.0"
+        "url": "https://static.crates.io/crates/download-cef/download-cef-3.0.1.crate",
+        "sha256": "734444ee6a26f89cc9f883e9de0ced6b2afef7d4c561d7c949aeb13119f8f98d",
+        "dest": "cargo/vendor/download-cef-3.0.1"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"05ee509499d14dc47da5f824e4bb1bd558ceb259adc5475956265d48787a80da\", \"files\": {}}",
-        "dest": "cargo/vendor/download-cef-3.0.0",
+        "contents": "{\"package\": \"734444ee6a26f89cc9f883e9de0ced6b2afef7d4c561d7c949aeb13119f8f98d\", \"files\": {}}",
+        "dest": "cargo/vendor/download-cef-3.0.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {

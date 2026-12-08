@@ -14,7 +14,7 @@ The repository SHALL ship `download-cef.sh` which fetches the upstream CEF
 
 #### Scenario: Script downloads and links the expected CEF version
 - **WHEN** a contributor runs `./download-cef.sh` from the repository root
-- **THEN** the CEF 156.0.26+g8ea0c73+chromium-156.0.8078.88 minimal tarball is downloaded and extracted under `cef-binaries/`, and `cef-binaries/current` is updated to symlink the freshly extracted directory
+- **THEN** the CEF 156.0.31+ge603d97+chromium-156.0.8078.100 minimal tarball is downloaded and extracted under `cef-binaries/`, and `cef-binaries/current` is updated to symlink the freshly extracted directory
 
 ### Requirement: Build consumes CEF via `CEF_PATH`
 The build SHALL link against the CEF distribution pointed to by the

@@ -4,11 +4,11 @@
 # fix in tools/cef-patches). Dev builds therefore differ from the shipped Flatpak in video
 # playback and idle CPU. Shipped CEF is built by tools/build-cef-codecs.sh.
 # Download + extract CEF Linux binary distribution into ./cef-binaries/
-# Version must match the 'cef' crate's bundled CEF version (156.0.26 / chromium 156.0.8078.88 at time of writing).
+# Version must match the 'cef' crate's bundled CEF version (156.0.31 / chromium 156.0.8078.100 at time of writing).
 # See Cargo.toml / Cargo.lock (cef crate) and packaging/io.github.tobagin.karere*.yml (cef-binaries URLs) for the sources of truth.
 set -euo pipefail
 
-CEF_VERSION="${CEF_VERSION:-156.0.26+g8ea0c73+chromium-156.0.8078.88}"
+CEF_VERSION="${CEF_VERSION:-156.0.31+ge603d97+chromium-156.0.8078.100}"
 ARCH="$(uname -m)"
 
 case "$ARCH" in

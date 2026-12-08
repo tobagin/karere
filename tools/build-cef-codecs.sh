@@ -8,7 +8,7 @@
 # carries patent-licensing obligations, falling on whoever hosts the tarball.
 #
 # Usage: CEF_BRANCH=<n> tools/build-cef-codecs.sh [download-dir]
-#   CEF_BRANCH MUST match Karere's Chromium 156 line (chromium-156.0.8078.88); wrong
+#   CEF_BRANCH MUST match Karere's Chromium 156 line (chromium-156.0.8078.100); wrong
 #   branch wastes the whole build, so the script refuses to start without it.
 #
 set -euo pipefail
@@ -18,7 +18,7 @@ if [[ -z "${CEF_BRANCH:-}" ]]; then
 error: CEF_BRANCH is required.
 
   Set it to the CEF branch number for Chromium 156 (the line Karere targets,
-  chromium-156.0.8078.88, branch 8078). Look it up at:
+  chromium-156.0.8078.100, branch 8078). Look it up at:
     https://bitbucket.org/chromiumembedded/cef/wiki/BranchesAndBuilding
 
   Then re-run, e.g.:
@@ -45,7 +45,7 @@ FORCE_CLEAN_FLAG=""
 # Extra automate-git.py flags (e.g. --no-chromium-history in throwaway containers).
 AUTOMATE_EXTRA="${AUTOMATE_EXTRA:-}"
 
-# Pin the exact CEF commit (e.g. 8ea0c73 from "156.0.26+g8ea0c73+…") instead of
+# Pin the exact CEF commit (e.g. e603d97 from "156.0.31+ge603d97+…") instead of
 # branch tip — the produced binaries must match the Rust cef crate's pinned
 # version, and branch tip can be a release ahead.
 CHECKOUT_FLAG=""

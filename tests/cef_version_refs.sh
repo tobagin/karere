@@ -35,7 +35,7 @@ decode_manifest_tag() {
         echo ""
         return
     fi
-    # url like cef_binary_156.0.26%2Bg8ea0c73%2Bchromium-156.0.8078.88_linux64_minimal.zip
+    # url like cef_binary_156.0.31%2Bge603d97%2Bchromium-156.0.8078.100_linux64_minimal.zip
     local decoded
     decoded="$(echo "$url" | sed 's/%2B/+/g')"
     # Strip prefix cef_binary_ and suffix _linux*_minimal.zip
@@ -80,7 +80,7 @@ if [[ -n "$TAG_YML" && -n "$TAG_DEVEL" && "$TAG_YML" != "$TAG_DEVEL" ]]; then
 fi
 
 # 3) Cargo.lock cef build metadata vs first three dot-components of default
-# Cargo.lock: version = "156.4.0+156.0.26" after name = "cef"
+# Cargo.lock: version = "156.7.0+156.0.31" after name = "cef"
 LOCK_VERSION="$(grep -A1 '^name = "cef"$' Cargo.lock | grep 'version' | sed -n 's/.*version = "\([^"]*\)".*/\1/p' | head -n 1)"
 if [[ -z "$LOCK_VERSION" ]]; then
     fail "could not extract cef version from Cargo.lock"
