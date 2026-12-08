@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.7.0] - 2026-12-08
+
+### Added
+- **Detached video call windows (#217)**: clicking WhatsApp Web's "Open in a separate window" button during a call now opens a dedicated secondary Karere window (with HiDPI scaling, fullscreen support, theme syncing, and clean bidirectional close) instead of triggering an "Allow pop-ups" dialog. The call window stays active even when the main window is hidden or minimized to the tray.
+
+### Changed
+- **Browser engine updated to CEF 156.0.31 / Chromium 156.0.8078.100** (from CEF 156.0.26 / Chromium 156.0.8078.88): includes upstream CEF #4313 (accelerated-frame completion fix) alongside Karere's proprietary-codec and OSR patches.
+
 ## [4.6.5] - 2026-12-06
 
 ### Fixed

@@ -24,9 +24,10 @@ WebKitGTK could not play WhatsApp Web's video attachments (a platform-level limi
 by all WebKitGTK browsers). Chromium handles them natively. The CEF build ships with
 proprietary codecs (H.264/AAC), so **video attachments now play in-app**.
 
-### 🆕 What's New in 4.6.5
+### 🆕 What's New in 4.7.0
 
-- **More reliable desktop notifications (#216)**: intercept page-originated `ServiceWorkerRegistration.showNotification()` calls, add a 1.5 s timeout fallback for stalled avatar icon fetches, and prevent double-wrapping between the CDP bridge and fallback observer.
+- **Detached video call windows (#217)**: WhatsApp Web's "Open in a separate window" call pop-out now opens in a dedicated secondary Karere window that stays active even when the main window is minimized or hidden to the tray.
+- **CEF 156.0.31 / Chromium 156.0.8078.100**: updated browser engine including upstream accelerated-frame completion fixes alongside Karere's proprietary-codec and OSR patches.
 
 > **Migration from v3.** None. v3 stored sessions under WebKit's data manager; v4 uses CEF
 > `RequestContext` directories and a new account record format. On first v4 launch, re-scan the
