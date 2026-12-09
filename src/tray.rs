@@ -3,6 +3,7 @@
 //! tokio tray task reads it, main-thread code writes it then refreshes. A tray
 //! re-created from Preferences therefore starts from the last pushed state.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gettextrs::{gettext, ngettext};
@@ -49,6 +50,25 @@ fn state_lock() -> std::sync::MutexGuard<'static, TrayState> {
 
 pub struct KarereTray {
     state: Arc<Mutex<TrayState>>,
+    watcher_online: Arc<AtomicBool>,
+}
+
+/// Format a human-readable log message for why `StatusNotifierWatcher` is offline.
+fn offline_reason_message(reason: &ksni::OfflineReason) -> String {
+    match reason {
+        ksni::OfflineReason::No => {
+            "org.kde.StatusNotifierWatcher went offline; waiting for it to reappear".to_owned()
+        }
+        ksni::OfflineReason::Error(err) => {
+            format!(
+                "org.kde.StatusNotifierWatcher unavailable ({err}); \
+                 tray icon will stay hidden until a watcher is running"
+            )
+        }
+        other => {
+            format!("org.kde.StatusNotifierWatcher offline ({other:?}); waiting for it to reappear")
+        }
+    }
 }
 
 impl ksni::Tray for KarereTray {
@@ -190,6 +210,17 @@ impl ksni::Tray for KarereTray {
         ]);
         items
     }
+
+    fn watcher_online(&self) {
+        self.watcher_online.store(true, Ordering::Release);
+        log::info!("tray: org.kde.StatusNotifierWatcher appeared; re-registering tray icon");
+    }
+
+    fn watcher_offline(&self, reason: ksni::OfflineReason) -> bool {
+        self.watcher_online.store(false, Ordering::Release);
+        log::warn!("tray: {}", offline_reason_message(&reason));
+        true
+    }
 }
 
 /// Activate an app GAction from a tray callback; hops to the glib main context.
@@ -219,18 +250,31 @@ fn activate_dialog_action(name: &str) {
     });
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrayOutcome {
+    Stopped,
+    Disabled,
+    SkippedGnome,
+    Running,
+    Failed,
+}
+
 /// The running tray, if any. `starting` covers the async registration window;
 /// `epoch` is bumped by `stop()` so a registration that finishes after a stop
 /// shuts itself down instead of resurrecting the tray.
 struct TraySlot {
     handle: Option<ksni::Handle<KarereTray>>,
+    watcher_online: Option<Arc<AtomicBool>>,
     starting: bool,
+    outcome: TrayOutcome,
     epoch: u64,
 }
 
 static TRAY: Mutex<TraySlot> = Mutex::new(TraySlot {
     handle: None,
+    watcher_online: None,
     starting: false,
+    outcome: TrayOutcome::Stopped,
     epoch: 0,
 });
 
@@ -245,6 +289,7 @@ fn tray_lock() -> std::sync::MutexGuard<'static, TraySlot> {
 pub fn start() {
     let mode = gio::Settings::new(APP_ID).string("systray-icon");
     if mode == "disabled" {
+        tray_lock().outcome = TrayOutcome::Disabled;
         log::info!("tray disabled via systray-icon setting");
         return;
     }
@@ -265,11 +310,14 @@ pub fn start() {
             let mut slot = tray_lock();
             if slot.epoch == epoch {
                 slot.starting = false;
+                slot.outcome = TrayOutcome::SkippedGnome;
             }
             return;
         }
+        let watcher_online = Arc::new(AtomicBool::new(true));
         let tray = KarereTray {
             state: state().clone(),
+            watcher_online: watcher_online.clone(),
         };
         // disable_dbus_name + assume_sni_available so the item registers under
         // Flatpak and when the watcher appears slightly after us.
@@ -286,14 +334,31 @@ pub fn start() {
         match result {
             Ok(handle) if current => {
                 refresh(&handle);
+                let online = watcher_online.load(Ordering::Acquire);
                 slot.handle = Some(handle);
-                log::info!("tray service started");
+                slot.watcher_online = Some(watcher_online);
+                slot.outcome = TrayOutcome::Running;
+                if online {
+                    log::info!(
+                        "tray service started (registered with org.kde.StatusNotifierWatcher)"
+                    );
+                } else {
+                    log::info!(
+                        "tray service waiting for org.kde.StatusNotifierWatcher \
+                         (no tray icon will appear until a watcher is running)"
+                    );
+                }
             }
             Ok(handle) => {
                 // Stopped while registering.
                 handle.shutdown();
             }
-            Err(err) => log::warn!("tray service failed to start: {err}"),
+            Err(err) => {
+                if current {
+                    slot.outcome = TrayOutcome::Failed;
+                }
+                log::warn!("tray service failed to start: {err}");
+            }
         }
     });
 }
@@ -305,11 +370,46 @@ pub fn stop() {
         let mut slot = tray_lock();
         slot.epoch = slot.epoch.wrapping_add(1);
         slot.starting = false;
+        slot.watcher_online = None;
+        slot.outcome = TrayOutcome::Stopped;
         slot.handle.take()
     };
     if let Some(handle) = handle {
         handle.shutdown();
         log::info!("tray service stopped");
+    }
+}
+
+/// Human-readable tray status for the diagnostics block (untranslated).
+pub fn diagnostic_status(mode: &str) -> String {
+    let slot = tray_lock();
+    let online = slot
+        .watcher_online
+        .as_ref()
+        .map(|flag| flag.load(Ordering::Acquire));
+    format_diagnostic_status(mode, slot.starting, slot.outcome, online)
+}
+
+fn format_diagnostic_status(
+    mode: &str,
+    starting: bool,
+    outcome: TrayOutcome,
+    watcher_online: Option<bool>,
+) -> String {
+    if starting {
+        return format!("{mode} (starting)");
+    }
+    match outcome {
+        TrayOutcome::Disabled => "disabled".to_owned(),
+        TrayOutcome::SkippedGnome => {
+            format!("{mode} (skipped: GNOME without StatusNotifierWatcher)")
+        }
+        TrayOutcome::Running => match watcher_online {
+            Some(true) => format!("{mode} (registered)"),
+            _ => format!("{mode} (waiting for StatusNotifierWatcher)"),
+        },
+        TrayOutcome::Failed => format!("{mode} (failed)"),
+        TrayOutcome::Stopped => format!("{mode} (stopped)"),
     }
 }
 
@@ -438,7 +538,14 @@ fn refresh(handle: &ksni::Handle<KarereTray>) {
 
 #[cfg(test)]
 mod tests {
-    use super::account_label;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use ksni::Tray as _;
+
+    use super::{
+        KarereTray, TrayOutcome, account_label, format_diagnostic_status, offline_reason_message,
+    };
 
     #[test]
     fn account_label_appends_capped_count_and_escapes_mnemonics() {
@@ -446,5 +553,75 @@ mod tests {
         assert_eq!(account_label("Work", 3), "Work (3)");
         assert_eq!(account_label("Work", 250), "Work (99+)");
         assert_eq!(account_label("my_acct", 0), "my__acct");
+    }
+
+    #[test]
+    fn watcher_callbacks_track_availability_and_keep_waiting() {
+        let flag = Arc::new(AtomicBool::new(true));
+        let tray = KarereTray {
+            state: Arc::new(Mutex::new(Default::default())),
+            watcher_online: flag.clone(),
+        };
+
+        assert!(tray.watcher_offline(ksni::OfflineReason::Error(ksni::Error::WontShow)));
+        assert!(!flag.load(Ordering::Acquire));
+
+        tray.watcher_online();
+        assert!(flag.load(Ordering::Acquire));
+
+        assert!(tray.watcher_offline(ksni::OfflineReason::No));
+        assert!(!flag.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn offline_reason_messages_describe_missing_and_gone_watcher() {
+        let gone = offline_reason_message(&ksni::OfflineReason::No);
+        assert!(gone.contains("went offline"), "{gone}");
+        assert!(gone.contains("waiting"), "{gone}");
+
+        let unavailable =
+            offline_reason_message(&ksni::OfflineReason::Error(ksni::Error::WontShow));
+        assert!(unavailable.contains("unavailable"), "{unavailable}");
+        assert!(
+            unavailable.contains("no StatusNotifierHost exists"),
+            "{unavailable}"
+        );
+        assert!(unavailable.contains("stay hidden"), "{unavailable}");
+    }
+
+    #[test]
+    fn diagnostic_status_covers_all_lifecycle_states() {
+        assert_eq!(
+            format_diagnostic_status("auto", true, TrayOutcome::Stopped, None),
+            "auto (starting)"
+        );
+        assert_eq!(
+            format_diagnostic_status("disabled", false, TrayOutcome::Disabled, None),
+            "disabled"
+        );
+        assert_eq!(
+            format_diagnostic_status("auto", false, TrayOutcome::SkippedGnome, None),
+            "auto (skipped: GNOME without StatusNotifierWatcher)"
+        );
+        assert_eq!(
+            format_diagnostic_status("auto", false, TrayOutcome::Running, Some(true)),
+            "auto (registered)"
+        );
+        assert_eq!(
+            format_diagnostic_status("enabled", false, TrayOutcome::Running, Some(false)),
+            "enabled (waiting for StatusNotifierWatcher)"
+        );
+        assert_eq!(
+            format_diagnostic_status("enabled", false, TrayOutcome::Running, None),
+            "enabled (waiting for StatusNotifierWatcher)"
+        );
+        assert_eq!(
+            format_diagnostic_status("enabled", false, TrayOutcome::Failed, None),
+            "enabled (failed)"
+        );
+        assert_eq!(
+            format_diagnostic_status("auto", false, TrayOutcome::Stopped, None),
+            "auto (stopped)"
+        );
     }
 }

@@ -123,6 +123,7 @@ struct Diagnostics {
     accounts: usize,
     gpu_rendering: bool,
     mobile_layout: String,
+    system_tray: String,
     /// Switched on and a `user.css` exists, i.e. the page may be restyled.
     custom_css: bool,
 }
@@ -133,7 +134,7 @@ fn format_diagnostics(d: &Diagnostics) -> String {
     format!(
         "Karere: {}\nChromium (CEF): {}\nGTK: {}\nlibadwaita: {}\nSession: {}\n\
          Desktop: {}\nFlatpak: {}\nAccounts: {}\nGPU rendering: {}\nMobile layout: {}\n\
-         Custom CSS: {}\n",
+         System tray: {}\nCustom CSS: {}\n",
         d.version,
         d.chromium,
         d.gtk,
@@ -144,6 +145,7 @@ fn format_diagnostics(d: &Diagnostics) -> String {
         d.accounts,
         yn(d.gpu_rendering),
         d.mobile_layout,
+        d.system_tray,
         yn(d.custom_css),
     )
 }
@@ -177,6 +179,7 @@ fn collect_diagnostics() -> String {
         accounts: crate::accounts::manager().get_accounts_sorted().len(),
         gpu_rendering: settings.boolean("gpu-rendering"),
         mobile_layout: settings.string("mobile-layout").to_string(),
+        system_tray: crate::tray::diagnostic_status(&settings.string("systray-icon")),
         custom_css: settings.boolean("custom-css") && crate::web_view::user_css_path().is_file(),
     })
 }
@@ -741,6 +744,7 @@ mod tests {
             accounts: 2,
             gpu_rendering: false,
             mobile_layout: "auto".into(),
+            system_tray: "auto (registered)".into(),
             custom_css: true,
         });
         assert!(text.contains("Karere: 4.1.0\n"));
@@ -748,7 +752,8 @@ mod tests {
         assert!(text.contains("Accounts: 2\n"));
         assert!(text.contains("GPU rendering: no\n"));
         assert!(text.contains("Mobile layout: auto\n"));
+        assert!(text.contains("System tray: auto (registered)\n"));
         assert!(text.contains("Custom CSS: yes\n"));
-        assert_eq!(text.lines().count(), 11);
+        assert_eq!(text.lines().count(), 12);
     }
 }
