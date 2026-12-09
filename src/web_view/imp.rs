@@ -143,6 +143,9 @@ pub struct KarereWebView {
     /// in response to CEF's editable-focus signal (keyboard_request). Set once
     /// in `install_input_controllers`.
     pub im_context: RefCell<Option<gtk::IMMulticontext>>,
+    /// Secondary `GtkIMContextSimple` fallback for dead/Compose keys declined by
+    /// `GtkIMContextWayland` on compositors without an active IME. (#220)
+    pub fallback_im_context: RefCell<Option<gtk::IMContextSimple>>,
     /// Mirror of the IM context's focus state. The page can leave the IM
     /// focused-out (a send re-renders the input → virtual-keyboard NONE with
     /// no follow-up), which kills dead-key composition; the key handler uses
@@ -669,6 +672,7 @@ impl KarereWebView {
             ImFocusAction::FocusOut => {
                 im.focus_out();
                 self.im_focused.set(false);
+                super::input::keyboard::cancel_fallback_im(&w);
             }
             ImFocusAction::Idle => {}
         }

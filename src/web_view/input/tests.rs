@@ -1,6 +1,7 @@
 use super::keyboard::{
-    IM_FOCUS_OUT_DEBOUNCE_TICKS, ImFocusAction, ImeAction, ImeCommit, ImeState, enter_char,
-    gdk_key_to_vk, im_focus_step, ime_utf16_extent, printable_char,
+    IM_FOCUS_OUT_DEBOUNCE_TICKS, ImFocusAction, ImSource, ImeAction, ImeCommit, ImeState,
+    enter_char, gdk_key_to_vk, im_focus_step, ime_utf16_extent, printable_char,
+    should_try_wayland_compose_fallback,
 };
 use super::mouse::{
     MouseButtonTracker, MouseDispatch, MouseEventSink, MouseInput, dispatch_mouse_with,
@@ -977,4 +978,156 @@ fn drag_out_operations_round_trip() {
     assert_eq!(cef_operation(DragAction::MOVE), Op::DRAG_OPERATION_MOVE.0);
     assert_eq!(cef_operation(DragAction::LINK), Op::DRAG_OPERATION_LINK.0);
     assert_eq!(cef_operation(DragAction::empty()), Op::DRAG_OPERATION_NONE.0);
+}
+
+#[test]
+fn wayland_compose_fallback_triggers_only_for_wayland_dead_and_compose_keys() {
+    use gtk::glib::translate::FromGlib;
+
+    let mod5_altgr = ModifierType::from_bits_retain(1 << 7);
+    let pseudo_dead = unsafe { Key::from_glib(0x0100_fdd0) };
+    for key in [
+        Key::dead_acute,
+        Key::dead_tilde,
+        Key::dead_circumflex,
+        Key::dead_grave,
+        Key::dead_diaeresis,
+        Key::dead_cedilla,
+        Key::dead_hamza,
+        Key::Multi_key,
+        pseudo_dead,
+    ] {
+        for state in [ModifierType::empty(), ModifierType::SHIFT_MASK, mod5_altgr] {
+            assert!(
+                should_try_wayland_compose_fallback("wayland", key, state),
+                "expected fallback for {key:?} with {state:?}"
+            );
+        }
+    }
+
+    for context_id in ["gtk-im-context-simple", "ibus", "fcitx", "xim", ""] {
+        assert!(
+            !should_try_wayland_compose_fallback(
+                context_id,
+                Key::dead_acute,
+                ModifierType::empty(),
+            ),
+            "unexpected fallback for context {context_id:?}"
+        );
+    }
+
+    for key in [
+        Key::a,
+        Key::ccedilla,
+        Key::space,
+        Key::Return,
+        Key::BackSpace,
+        Key::Escape,
+        Key::Left,
+        Key::F5,
+        Key::Shift_L,
+    ] {
+        assert!(
+            !should_try_wayland_compose_fallback("wayland", key, ModifierType::empty()),
+            "unexpected fallback for non-compose key {key:?}"
+        );
+    }
+
+    assert!(!should_try_wayland_compose_fallback(
+        "wayland",
+        Key::U,
+        ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK,
+    ));
+    assert!(!should_try_wayland_compose_fallback(
+        "wayland",
+        Key::U,
+        ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SHIFT_MASK,
+    ));
+
+    for shortcut_mod in [
+        ModifierType::CONTROL_MASK,
+        ModifierType::ALT_MASK,
+        ModifierType::SUPER_MASK,
+        ModifierType::HYPER_MASK,
+    ] {
+        assert!(
+            !should_try_wayland_compose_fallback("wayland", Key::dead_acute, shortcut_mod),
+            "unexpected fallback for shortcut modifier {shortcut_mod:?}"
+        );
+    }
+}
+
+#[test]
+fn ime_fallback_dead_key_routes_to_fallback_and_recovers_after_backspace() {
+    let mut ime = ImeState::default();
+    ime.key_press_begin();
+    assert!(!ime.filter_first());
+    ime.preedit_start_from(ImSource::Fallback);
+    assert!(ime.fallback_composing());
+    assert!(ime.filter_first());
+    assert_eq!(
+        ime.preedit_changed_from(ImSource::Fallback, false),
+        ImeAction::SetComposition
+    );
+
+    // Stray empty preedit updates from the primary context must not clobber fallback.
+    assert_eq!(
+        ime.preedit_changed_from(ImSource::Primary, true),
+        ImeAction::Idle
+    );
+    assert_eq!(ime.preedit_end_from(ImSource::Primary), ImeAction::Idle);
+    assert!(ime.fallback_composing());
+    assert!(ime.filter_first());
+
+    // Normal completion: preedit empties, preedit ends, then commit replaces composition.
+    ime.key_press_begin();
+    assert!(ime.filter_first());
+    assert_eq!(
+        ime.preedit_changed_from(ImSource::Fallback, true),
+        ImeAction::Cancel
+    );
+    assert!(!ime.fallback_composing());
+    assert_eq!(ime.preedit_end_from(ImSource::Fallback), ImeAction::Idle);
+    assert_eq!(ime.commit(), ImeCommit::Composition);
+    ime.key_press_begin();
+    assert!(!ime.filter_first());
+    assert_eq!(ime.commit(), ImeCommit::Chars);
+
+    // Chained dead keys: dead_acute + dead_tilde emits preedit-end/commit and immediately opens a new preedit.
+    ime.key_press_begin();
+    ime.preedit_start_from(ImSource::Fallback);
+    assert_eq!(
+        ime.preedit_changed_from(ImSource::Fallback, false),
+        ImeAction::SetComposition
+    );
+    assert_eq!(
+        ime.preedit_changed_from(ImSource::Fallback, true),
+        ImeAction::Cancel
+    );
+    assert_eq!(ime.preedit_end_from(ImSource::Fallback), ImeAction::Idle);
+    assert_eq!(ime.commit(), ImeCommit::Composition);
+    ime.preedit_start_from(ImSource::Fallback);
+    assert_eq!(
+        ime.preedit_changed_from(ImSource::Fallback, false),
+        ImeAction::SetComposition
+    );
+    assert!(ime.fallback_composing());
+    assert!(ime.filter_first());
+
+    // BackSpace-cancel GTK quirk: GtkIMContextSimple emits preedit-end on cancel, then
+    // the next dead key emits only preedit-changed without preedit-start.
+    assert_eq!(ime.preedit_end_from(ImSource::Fallback), ImeAction::Cancel);
+    assert!(!ime.fallback_composing());
+    assert_eq!(
+        ime.preedit_changed_from(ImSource::Fallback, false),
+        ImeAction::SetComposition
+    );
+    assert!(ime.fallback_composing());
+    assert!(ime.filter_first());
+
+    // Cancelling fallback drops fallback state and session so primary commits return to Chars.
+    ime.clear_fallback();
+    assert!(!ime.fallback_composing());
+    assert!(!ime.filter_first());
+    assert_eq!(ime.commit(), ImeCommit::Chars);
 }

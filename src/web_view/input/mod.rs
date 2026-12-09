@@ -19,8 +19,9 @@ use crate::web_view::clipboard_dnd::{
 use crate::web_view::imp::with_host;
 use gestures::{KineticScroll, PinchSteps, activate_zoom_steps};
 use keyboard::{
-    ImeCommit, apply_ime_action, enter_char, ime_invalid_range, is_accelerator_key, printable_char,
-    reset_ime, send_char, send_key_raw, set_focus, update_ime_cursor_location,
+    ImSource, ImeCommit, apply_ime_action, cancel_fallback_im, enter_char, ime_invalid_range,
+    is_accelerator_key, printable_char, reset_ime, send_char, send_key_raw, set_focus,
+    should_try_wayland_compose_fallback, update_ime_cursor_location,
 };
 use mouse::{
     MouseButtonTracker, MouseInput, ZOOM_SCROLL_SURFACE_STEP, dispatch_mouse, is_pointer_emulated,
@@ -29,15 +30,18 @@ use mouse::{
 };
 use touch::send_touch;
 
-pub(in crate::web_view) fn install_input_controllers(widget: &crate::web_view::KarereWebView) {
-    use gtk::gdk;
-
-    let im = gtk::IMMulticontext::new();
-    im.set_client_widget(Some(widget));
+fn connect_im_signals<C: IsA<gtk::IMContext>>(
+    im: &C,
+    widget: &crate::web_view::KarereWebView,
+    source: ImSource,
+) {
     im.connect_commit(glib::clone!(
         #[weak]
         widget,
         move |_im, text| {
+            if source == ImSource::Primary {
+                cancel_fallback_im(&widget);
+            }
             let imp = widget.imp();
             let mut state = imp.ime_state.get();
             let route = state.commit();
@@ -73,9 +77,12 @@ pub(in crate::web_view) fn install_input_controllers(widget: &crate::web_view::K
         #[weak]
         widget,
         move |_im| {
+            if source == ImSource::Primary {
+                cancel_fallback_im(&widget);
+            }
             let imp = widget.imp();
             let mut state = imp.ime_state.get();
-            state.preedit_start();
+            state.preedit_start_from(source);
             imp.ime_state.set(state);
         }
     ));
@@ -85,11 +92,21 @@ pub(in crate::web_view) fn install_input_controllers(widget: &crate::web_view::K
         move |im| {
             let (text, _attrs, cursor) = im.preedit_string();
             let imp = widget.imp();
+            if source == ImSource::Primary {
+                if text.is_empty() && imp.ime_state.get().fallback_composing() {
+                    return;
+                }
+                if !text.is_empty() {
+                    cancel_fallback_im(&widget);
+                }
+            }
             let mut state = imp.ime_state.get();
-            let action = state.preedit_changed(text.is_empty());
+            let action = state.preedit_changed_from(source, text.is_empty());
             imp.ime_state.set(state);
             apply_ime_action(&widget, action, &text, cursor);
-            update_ime_cursor_location(&widget);
+            if source == ImSource::Primary {
+                update_ime_cursor_location(&widget);
+            }
         }
     ));
     im.connect_preedit_end(glib::clone!(
@@ -97,15 +114,35 @@ pub(in crate::web_view) fn install_input_controllers(widget: &crate::web_view::K
         widget,
         move |_im| {
             let imp = widget.imp();
+            if source == ImSource::Primary && imp.ime_state.get().fallback_composing() {
+                return;
+            }
             let mut state = imp.ime_state.get();
-            let action = state.preedit_end();
+            let action = state.preedit_end_from(source);
             imp.ime_state.set(state);
             apply_ime_action(&widget, action, "", 0);
         }
     ));
+}
+
+pub(in crate::web_view) fn install_input_controllers(widget: &crate::web_view::KarereWebView) {
+    use gtk::gdk;
+
+    let im = gtk::IMMulticontext::new();
+    im.set_client_widget(Some(widget));
+    connect_im_signals(&im, widget, ImSource::Primary);
+    // GTK 4.20 stopped deriving `GtkIMContextWayland` from `GtkIMContextSimple`
+    // (commit 621b7facc), so Wayland compositors without an active IME decline
+    // dead/Compose keys. Keep a local `IMContextSimple` solely for those. (#220)
+    let fallback_im = gtk::IMContextSimple::new();
+    connect_im_signals(&fallback_im, widget, ImSource::Fallback);
     // Stored so the widget timer can focus it in/out from CEF's editable-focus
     // signal — see the keyboard_request drain.
     widget.imp().im_context.replace(Some(im.clone()));
+    widget
+        .imp()
+        .fallback_im_context
+        .replace(Some(fallback_im.clone()));
 
     // Touch --------------------------------------------------------------
     // Touchscreens (Phosh) need native touch events for scrolling — emulated
@@ -453,6 +490,8 @@ pub(in crate::web_view) fn install_input_controllers(widget: &crate::web_view::K
         #[strong]
         im,
         #[strong]
+        fallback_im,
+        #[strong]
         swallowed_keys,
         #[strong]
         kinetic,
@@ -497,10 +536,18 @@ pub(in crate::web_view) fn install_input_controllers(widget: &crate::web_view::K
                 // Composing: the IM drives the candidate window with this
                 // key (Enter, Backspace, arrows, Space). Only a key it
                 // declines is the page's.
-                update_ime_cursor_location(&widget);
+                if !ime.fallback_composing() {
+                    update_ime_cursor_location(&widget);
+                }
                 let consumed = ctrl
                     .current_event()
-                    .map(|e| im.filter_keypress(&e))
+                    .map(|e| {
+                        if ime.fallback_composing() {
+                            fallback_im.filter_keypress(&e)
+                        } else {
+                            im.filter_keypress(&e)
+                        }
+                    })
                     .unwrap_or(false);
                 if consumed {
                     let mut keys = swallowed_keys.borrow_mut();
@@ -524,7 +571,21 @@ pub(in crate::web_view) fn install_input_controllers(widget: &crate::web_view::K
                 // inside this call, so nothing else is sent.
                 let consumed = ctrl
                     .current_event()
-                    .map(|e| im.filter_keypress(&e))
+                    .map(|e| {
+                        if im.filter_keypress(&e) {
+                            true
+                        } else if !imp.ime_state.get().filter_first()
+                            && should_try_wayland_compose_fallback(
+                                im.context_id().as_str(),
+                                keyval,
+                                state,
+                            )
+                        {
+                            fallback_im.filter_keypress(&e)
+                        } else {
+                            false
+                        }
+                    })
                     .unwrap_or(false);
                 if consumed {
                     return glib::Propagation::Stop;
@@ -559,13 +620,21 @@ pub(in crate::web_view) fn install_input_controllers(widget: &crate::web_view::K
         #[strong]
         im,
         #[strong]
+        fallback_im,
+        #[strong]
         swallowed_keys,
         move |ctrl, keyval, keycode, state| {
             // Mirror the press path: if the IM consumes the release, it
             // belongs to composition — don't also send a raw key-up.
             let consumed = ctrl
                 .current_event()
-                .map(|e| im.filter_keypress(&e))
+                .map(|e| {
+                    if widget.imp().ime_state.get().fallback_composing() {
+                        fallback_im.filter_keypress(&e)
+                    } else {
+                        im.filter_keypress(&e)
+                    }
+                })
                 .unwrap_or(false);
             let swallowed = {
                 let mut keys = swallowed_keys.borrow_mut();

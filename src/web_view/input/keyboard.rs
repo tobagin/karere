@@ -110,15 +110,62 @@ pub(super) fn enter_char(keyval: gtk::gdk::Key, state: gtk::gdk::ModifierType) -
     matches!(keyval, Key::Return | Key::KP_Enter | Key::ISO_Enter).then_some(0x0D)
 }
 
+/// Which IM context emitted a composition signal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ImSource {
+    /// The widget's primary `GtkIMMulticontext`.
+    Primary,
+    /// The `GtkIMContextSimple` fallback used when `"wayland"` declines
+    /// dead/compose keys on compositors without a `zwp_text_input_v3` IME.
+    Fallback,
+}
+
+/// Whether an unhandled keypress from the primary IM should be handed to the
+/// local `GtkIMContextSimple` fallback.
+///
+/// GTK 4.20 stopped deriving `GtkIMContextWayland` from `GtkIMContextSimple`
+/// (commit `621b7facc`), so Wayland compositors without an active
+/// `zwp_text_input_v3` IME (KDE Plasma default, COSMIC, wlroots) deliver raw
+/// dead/Compose keys that `GtkIMContextWayland` declines. Scoped to
+/// `context_id == "wayland"` and non-shortcut dead/Compose triggers so IBus,
+/// Fcitx5, X11, and app/page shortcuts (e.g. WhatsApp Web `Ctrl+Alt+Shift+U`)
+/// are never interfered with. (#220)
+pub(super) fn should_try_wayland_compose_fallback(
+    context_id: &str,
+    keyval: gtk::gdk::Key,
+    state: gtk::gdk::ModifierType,
+) -> bool {
+    use gtk::gdk::{Key, ModifierType};
+    use gtk::glib::translate::IntoGlib;
+    if context_id != "wayland" {
+        return false;
+    }
+    if state.intersects(
+        ModifierType::CONTROL_MASK
+            | ModifierType::ALT_MASK
+            | ModifierType::SUPER_MASK
+            | ModifierType::HYPER_MASK,
+    ) {
+        return false;
+    }
+    let raw = keyval.into_glib();
+    (Key::dead_grave.into_glib()..=Key::dead_hamza.into_glib()).contains(&raw)
+        || keyval == Key::Multi_key
+        || (0x0100_fdd0..=0x0100_fdd9).contains(&raw)
+}
+
 /// Input-method composition state, kept on the widget. `preedit`: the IM
 /// shows a non-empty preedit. `cef_composing`: the page holds a composition
 /// we set. `session`: a composition ran since the last key that started
-/// outside one, so its commit must replace that composition. (I1)
+/// outside one, so its commit must replace that composition.
+/// `fallback_composing`: the secondary `GtkIMContextSimple` owns the open
+/// dead-key/Compose sequence. (I1, #220)
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct ImeState {
     preedit: bool,
     cef_composing: bool,
     session: bool,
+    fallback_composing: bool,
 }
 
 /// What a preedit change asks of CEF.
@@ -141,11 +188,15 @@ pub(super) enum ImeCommit {
 }
 
 impl ImeState {
+    pub(super) fn fallback_composing(&self) -> bool {
+        self.fallback_composing
+    }
+
     /// Whether a key press goes to the IM before CEF sees its raw key-down.
     /// Only while composing; otherwise the #180 order (raw key-down first)
     /// stays.
     pub(super) fn filter_first(&self) -> bool {
-        self.preedit || self.cef_composing
+        self.preedit || self.cef_composing || self.fallback_composing
     }
 
     /// A key press outside any composition closes the previous session, so
@@ -157,11 +208,25 @@ impl ImeState {
         }
     }
 
-    pub(super) fn preedit_start(&mut self) {
+    pub(super) fn preedit_start_from(&mut self, source: ImSource) {
         self.session = true;
+        if source == ImSource::Fallback {
+            self.fallback_composing = true;
+        }
     }
 
-    pub(super) fn preedit_changed(&mut self, empty: bool) -> ImeAction {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn preedit_start(&mut self) {
+        self.preedit_start_from(ImSource::Primary);
+    }
+
+    pub(super) fn preedit_changed_from(&mut self, source: ImSource, empty: bool) -> ImeAction {
+        if source == ImSource::Primary && self.fallback_composing && empty {
+            return ImeAction::Idle;
+        }
+        if source == ImSource::Fallback {
+            self.fallback_composing = !empty;
+        }
         self.preedit = !empty;
         if !empty {
             self.session = true;
@@ -174,8 +239,25 @@ impl ImeState {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn preedit_changed(&mut self, empty: bool) -> ImeAction {
+        self.preedit_changed_from(ImSource::Primary, empty)
+    }
+
+    pub(super) fn preedit_end_from(&mut self, source: ImSource) -> ImeAction {
+        self.preedit_changed_from(source, true)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn preedit_end(&mut self) -> ImeAction {
-        self.preedit_changed(true)
+        self.preedit_end_from(ImSource::Primary)
+    }
+
+    pub(super) fn clear_fallback(&mut self) {
+        self.fallback_composing = false;
+        self.preedit = false;
+        self.cef_composing = false;
+        self.session = false;
     }
 
     /// GtkIMContextSimple ends a dead-key sequence with preedit-end then
@@ -249,6 +331,26 @@ pub(super) fn ime_utf16_extent(text: &str, cursor_chars: i32) -> (u32, u32) {
     (len, caret.min(len))
 }
 
+/// Cancel an active fallback dead-key/Compose composition without disturbing
+/// the primary IM context.
+pub(in crate::web_view) fn cancel_fallback_im(widget: &crate::web_view::KarereWebView) {
+    let imp = widget.imp();
+    if !imp.ime_state.get().fallback_composing() {
+        return;
+    }
+    let fallback = imp.fallback_im_context.borrow().clone();
+    if let Some(fallback) = fallback {
+        fallback.reset();
+    }
+    let mut state = imp.ime_state.get();
+    let had_cef = state.cef_composing;
+    state.clear_fallback();
+    imp.ime_state.set(state);
+    if had_cef {
+        with_host(widget, |host| host.ime_cancel_composition());
+    }
+}
+
 /// Drop any open composition: the IM's (it may commit it, which then
 /// replaces the page's composition) and then the page's. Focus-out,
 /// account switch, browser change, and a click while composing. (I1)
@@ -257,6 +359,10 @@ pub(in crate::web_view) fn reset_ime(widget: &crate::web_view::KarereWebView) {
     let im = imp.im_context.borrow().clone();
     if let Some(im) = im {
         im.reset();
+    }
+    let fallback = imp.fallback_im_context.borrow().clone();
+    if let Some(fallback) = fallback {
+        fallback.reset();
     }
     if imp.ime_state.replace(ImeState::default()).cef_composing {
         with_host(widget, |host| host.ime_cancel_composition());
