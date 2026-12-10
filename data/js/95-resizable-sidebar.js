@@ -42,7 +42,7 @@
   function store(v) {
     try {
       if (v == null) localStorage.removeItem(STORAGE_KEY);
-      else localStorage.setItem(STORAGE_KEY, String(Math.round(v)));
+      else if (Number.isFinite(v)) localStorage.setItem(STORAGE_KEY, String(Math.round(v)));
     } catch (_e) {}
   }
 
@@ -78,6 +78,10 @@
   // columns itself; a resize handle would fight it.
   function disabled() {
     return window.__karereMobileApplied === true;
+  }
+
+  function usable() {
+    return !!(column && column.isConnected && column.parentElement && !disabled());
   }
 
   function isRow(el) {
@@ -150,25 +154,29 @@
   }
 
   function maxWidth() {
-    var parent = column && column.parentElement;
-    if (!parent) return Infinity;
+    var parent = column && column.isConnected ? column.parentElement : null;
+    if (!parent) return null;
     var pr = parent.getBoundingClientRect();
     var cr = column.getBoundingClientRect();
     return Math.max(MIN_WIDTH, pr.right - cr.left - MIN_MAIN);
   }
 
   function clamp(v) {
-    return Math.min(Math.max(v, MIN_WIDTH), maxWidth());
+    if (typeof v !== "number" || !Number.isFinite(v)) return null;
+    var max = maxWidth();
+    v = Math.max(v, MIN_WIDTH);
+    return max == null ? v : Math.min(v, max);
   }
 
   function applyWidth() {
     var root = document.documentElement;
-    if (width == null || disabled()) {
+    var w = width == null ? null : clamp(width);
+    if (w == null || disabled()) {
       root.removeAttribute(ROOT_FLAG);
       root.style.removeProperty("--karere-sidebar-width");
       return;
     }
-    root.style.setProperty("--karere-sidebar-width", Math.round(clamp(width)) + "px");
+    root.style.setProperty("--karere-sidebar-width", Math.round(w) + "px");
     root.setAttribute(ROOT_FLAG, "");
   }
 
@@ -186,13 +194,15 @@
     handle.style.top = Math.round(r.top) + "px";
     handle.style.height = Math.round(r.height) + "px";
     handle.setAttribute("aria-valuemin", String(MIN_WIDTH));
-    handle.setAttribute("aria-valuemax", String(Math.round(Math.max(MIN_WIDTH, maxWidth()))));
+    handle.setAttribute("aria-valuemax", String(Math.round(maxWidth() || MIN_WIDTH)));
     handle.setAttribute("aria-valuenow", String(Math.round(r.width)));
     handle.setAttribute("aria-valuetext", Math.round(r.width) + " pixels");
   }
 
   function setWidth(v) {
-    width = clamp(v);
+    var w = clamp(v);
+    if (w == null) return;
+    width = w;
     applyWidth();
     placeHandle();
   }
@@ -217,13 +227,20 @@
     var startW = 0;
 
     handle.addEventListener("pointerdown", function (e) {
-      if (e.button !== 0 || !column) return;
+      if (e.button !== 0 || !usable()) return;
+      var w = column.getBoundingClientRect().width;
+      if (!(w > 0)) return;
       e.preventDefault();
       e.stopPropagation();
+      // Capture first so a throw cannot leave `dragging` stuck.
+      try {
+        handle.setPointerCapture(e.pointerId);
+      } catch (_e) {
+        return;
+      }
       dragging = true;
       startX = e.clientX;
-      startW = column.getBoundingClientRect().width;
-      handle.setPointerCapture(e.pointerId);
+      startW = w;
       handle.classList.add("karere-dragging");
       document.documentElement.classList.add("karere-sidebar-dragging");
     });
@@ -244,13 +261,15 @@
     };
     handle.addEventListener("pointerup", end);
     handle.addEventListener("pointercancel", end);
+    handle.addEventListener("lostpointercapture", end);
     handle.addEventListener("dblclick", function (e) {
       e.preventDefault();
       resetWidth();
     });
     handle.addEventListener("keydown", function (e) {
-      if (dragging || !column || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (dragging || !usable() || e.ctrlKey || e.altKey || e.metaKey) return;
       var current = column.getBoundingClientRect().width;
+      if (!(current > 0)) return;
       var step = e.shiftKey ? KEY_STEP_LARGE : KEY_STEP;
       if (e.key === "ArrowLeft") setWidth(current - step);
       else if (e.key === "ArrowRight") setWidth(current + step);
