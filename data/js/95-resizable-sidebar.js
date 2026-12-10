@@ -1,6 +1,8 @@
 // Drag handle on the right edge of WhatsApp's left column (chat list, calls,
 // status, communities, settings...) so it can be made narrower or wider.
-// Double-click the handle to restore WhatsApp's default width. The width is
+// Double-click the handle to restore WhatsApp's default width. From the
+// keyboard: Tab to the handle, Left/Right resize (Shift for bigger steps),
+// Home/End jump to the narrowest/widest, Enter restores the default. The width is
 // stored in localStorage, so each account (own RequestContext) keeps its own.
 //
 // WhatsApp's class names are obfuscated and change often, so the column is
@@ -20,6 +22,8 @@
   var MIN_WIDTH = 220; // narrower than this, chat rows become unreadable
   var MIN_MAIN = 360; // keep the conversation pane usable
   var HANDLE_WIDTH = 6;
+  var KEY_STEP = 16;
+  var KEY_STEP_LARGE = 64;
 
   var column = null; // the chat-list column (anchor for geometry)
   var handle = null;
@@ -59,7 +63,9 @@
       "  cursor: col-resize; background: transparent; touch-action: none;" +
       "  transition: background-color 120ms;" +
       "}" +
-      "#karere-sidebar-handle:hover, #karere-sidebar-handle.karere-dragging {" +
+      "#karere-sidebar-handle:focus { outline: none; }" +
+      "#karere-sidebar-handle:hover, #karere-sidebar-handle.karere-dragging," +
+      "#karere-sidebar-handle:focus-visible {" +
       "  background: rgba(127, 127, 127, 0.35);" +
       "}" +
       "html.karere-sidebar-dragging, html.karere-sidebar-dragging * {" +
@@ -179,6 +185,23 @@
     handle.style.left = Math.round(r.right - 2) + "px";
     handle.style.top = Math.round(r.top) + "px";
     handle.style.height = Math.round(r.height) + "px";
+    handle.setAttribute("aria-valuemin", String(MIN_WIDTH));
+    handle.setAttribute("aria-valuemax", String(Math.round(Math.max(MIN_WIDTH, maxWidth()))));
+    handle.setAttribute("aria-valuenow", String(Math.round(r.width)));
+    handle.setAttribute("aria-valuetext", Math.round(r.width) + " pixels");
+  }
+
+  function setWidth(v) {
+    width = clamp(v);
+    applyWidth();
+    placeHandle();
+  }
+
+  function resetWidth() {
+    width = null;
+    store(null);
+    applyWidth();
+    requestAnimationFrame(placeHandle);
   }
 
   function createHandle() {
@@ -187,6 +210,7 @@
     handle.setAttribute("role", "separator");
     handle.setAttribute("aria-orientation", "vertical");
     handle.setAttribute("aria-label", "Resize sidebar");
+    handle.tabIndex = 0;
     handle.style.display = "none";
 
     var startX = 0;
@@ -205,9 +229,7 @@
     });
     handle.addEventListener("pointermove", function (e) {
       if (!dragging) return;
-      width = clamp(startW + (e.clientX - startX));
-      applyWidth();
-      placeHandle();
+      setWidth(startW + (e.clientX - startX));
     });
     var end = function (e) {
       if (!dragging) return;
@@ -224,10 +246,21 @@
     handle.addEventListener("pointercancel", end);
     handle.addEventListener("dblclick", function (e) {
       e.preventDefault();
-      width = null;
-      store(null);
-      applyWidth();
-      requestAnimationFrame(placeHandle);
+      resetWidth();
+    });
+    handle.addEventListener("keydown", function (e) {
+      if (dragging || !column || e.ctrlKey || e.altKey || e.metaKey) return;
+      var current = column.getBoundingClientRect().width;
+      var step = e.shiftKey ? KEY_STEP_LARGE : KEY_STEP;
+      if (e.key === "ArrowLeft") setWidth(current - step);
+      else if (e.key === "ArrowRight") setWidth(current + step);
+      else if (e.key === "Home") setWidth(MIN_WIDTH);
+      else if (e.key === "End") setWidth(maxWidth());
+      else if (e.key === "Enter") resetWidth();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      store(width); // null after Enter, which clears the saved width
     });
     document.body.appendChild(handle);
   }

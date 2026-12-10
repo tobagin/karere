@@ -46,7 +46,7 @@ For the full release history, see [CHANGELOG.md](CHANGELOG.md).
 - **System Tray Icon**: Dynamic icon showing unread status, with background run support
 - **Notification Sounds**: Plays WhatsApp Web's own notification sound for new messages, with an on/off toggle
 - **Image & Text Paste**: Seamless Ctrl+V support for both mixed content types
-- **Resizable Sidebar**: Drag the edge of the chat list to resize it; double-click to reset
+- **Resizable Sidebar**: Drag the edge of the chat list to resize it; double-click to reset. From the keyboard, Tab to the edge and use the arrow keys (Shift for bigger steps); Enter resets
 - **Download Manager**: Custom directory selection (e.g., `~/Downloads`) with toast notifications
 
 ### Accessibility
