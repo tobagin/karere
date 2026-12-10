@@ -125,14 +125,20 @@
     var minH = pr.height * 0.5;
     var check = function (el, depth) {
       if (el === col || el.id === "karere-sidebar-handle" || el.hasAttribute(TAG)) return;
-      if (el.querySelector("#main")) return;
       var r = el.getBoundingClientRect();
-      if (!visible(r) || Math.abs(r.left - cr.left) > 2 || r.height < minH) return;
-      if (r.width <= maxW && r.width >= 150) {
-        el.setAttribute(TAG, "");
-      } else if (depth === 0) {
-        for (var i = 0; i < el.children.length; i++) check(el.children[i], 1);
+      if (!visible(r) || r.height < minH) return;
+      if (r.width > maxW) {
+        // A full-width layer (WhatsApp stacks one behind the chat list for
+        // the calls/status panels) holds its own 30% panel; the 1px border
+        // of the pane beside it shows through if that panel keeps its width.
+        if (depth === 0) {
+          for (var i = 0; i < el.children.length; i++) check(el.children[i], 1);
+        }
+        return;
       }
+      if (Math.abs(r.left - cr.left) > 2 || r.width < 150) return;
+      if (el.querySelector("#main")) return;
+      el.setAttribute(TAG, "");
     };
     for (var i = 0; i < parent.children.length; i++) check(parent.children[i], 0);
   }
