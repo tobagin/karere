@@ -180,10 +180,32 @@
     root.setAttribute(ROOT_FLAG, "");
   }
 
+  // #side stays mounted behind the media viewer, status viewer and modals.
+  function edgeCovered(r) {
+    if (document.fullscreenElement) return true;
+    if (typeof document.elementsFromPoint !== "function") return false;
+    var row = column.parentElement;
+    var x = r.right + 1;
+    var ys = [0.25, 0.5, 0.75];
+    for (var i = 0; i < ys.length; i++) {
+      var stack = document.elementsFromPoint(x, r.top + r.height * ys[i]);
+      var top = null;
+      for (var j = 0; j < stack.length; j++) {
+        if (stack[j] !== handle) {
+          top = stack[j];
+          break;
+        }
+      }
+      if (!top || !row.contains(top)) return true;
+      if (top.closest && top.closest('[role="dialog"], [aria-modal="true"]')) return true;
+    }
+    return false;
+  }
+
   function placeHandle() {
     if (!handle) return;
     var r = column && column.isConnected ? column.getBoundingClientRect() : null;
-    if (disabled() || !r || !visible(r)) {
+    if (disabled() || !r || !visible(r) || (!dragging && edgeCovered(r))) {
       handle.style.display = "none";
       return;
     }
@@ -307,6 +329,7 @@
     // navigates; a mouse release is the cheap moment to look again.
     document.addEventListener("click", function () {
       requestAnimationFrame(scan);
+      setTimeout(scan, 300);
     }, true);
     // ponytail: a 1 s poll covers login, account switches and keyboard
     // navigation; it reads a handful of rects, so it is cheaper than watching
