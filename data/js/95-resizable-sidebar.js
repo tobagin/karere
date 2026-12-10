@@ -64,9 +64,13 @@
       "  transition: background-color 120ms;" +
       "}" +
       "#karere-sidebar-handle:focus { outline: none; }" +
-      "#karere-sidebar-handle:hover, #karere-sidebar-handle.karere-dragging," +
-      "#karere-sidebar-handle:focus-visible {" +
+      "#karere-sidebar-handle:hover, #karere-sidebar-handle.karere-dragging {" +
       "  background: rgba(127, 127, 127, 0.35);" +
+      "}" +
+      "#karere-sidebar-handle:focus-visible {" +
+      "  background: rgba(127, 127, 127, 0.5);" +
+      "  outline: 2px solid #25d366; outline: 2px solid AccentColor;" +
+      "  outline-offset: -1px;" +
       "}" +
       "html.karere-sidebar-dragging, html.karere-sidebar-dragging * {" +
       "  cursor: col-resize !important; user-select: none !important;" +
@@ -158,7 +162,14 @@
     if (!parent) return null;
     var pr = parent.getBoundingClientRect();
     var cr = column.getBoundingClientRect();
-    return Math.max(MIN_WIDTH, pr.right - cr.left - MIN_MAIN);
+    var max = pr.right - cr.left - MIN_MAIN;
+    // A right-hand drawer shrinks #main, not the row.
+    var main = document.getElementById("main");
+    if (main && parent.contains(main)) {
+      var mr = main.getBoundingClientRect();
+      if (visible(mr)) max = Math.min(max, cr.width + mr.width - MIN_MAIN);
+    }
+    return Math.max(MIN_WIDTH, max);
   }
 
   function clamp(v) {
