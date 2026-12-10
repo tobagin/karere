@@ -1,0 +1,264 @@
+// Drag handle on the right edge of WhatsApp's left column (chat list, calls,
+// status, communities, settings...) so it can be made narrower or wider.
+// Double-click the handle to restore WhatsApp's default width. The width is
+// stored in localStorage, so each account (own RequestContext) keeps its own.
+//
+// WhatsApp's class names are obfuscated and change often, so the column is
+// found by structure and geometry, never by class: the ancestor of #side that
+// is a narrow child of a flex/grid row, plus any visible panel that starts at
+// the same left edge (the calls/status/settings panels overlay the chat list).
+(function () {
+  "use strict";
+
+  if (window.top !== window) return;
+  if (window.__karereSidebarResizeInstalled) return;
+  window.__karereSidebarResizeInstalled = true;
+
+  var STORAGE_KEY = "karere-sidebar-width";
+  var TAG = "data-karere-sidebar";
+  var ROOT_FLAG = "data-karere-sidebar-resized";
+  var MIN_WIDTH = 220; // narrower than this, chat rows become unreadable
+  var MIN_MAIN = 360; // keep the conversation pane usable
+  var HANDLE_WIDTH = 6;
+
+  var column = null; // the chat-list column (anchor for geometry)
+  var handle = null;
+  var dragging = false;
+  var width = readStored();
+
+  function readStored() {
+    try {
+      var v = parseInt(localStorage.getItem(STORAGE_KEY), 10);
+      return v > 0 ? v : null;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function store(v) {
+    try {
+      if (v == null) localStorage.removeItem(STORAGE_KEY);
+      else localStorage.setItem(STORAGE_KEY, String(Math.round(v)));
+    } catch (_e) {}
+  }
+
+  function installStyle() {
+    if (document.getElementById("karere-sidebar-resize")) return;
+    var style = document.createElement("style");
+    style.id = "karere-sidebar-resize";
+    style.textContent =
+      "html[" + ROOT_FLAG + "] [" + TAG + "] {" +
+      "  box-sizing: border-box !important;" +
+      "  flex: 0 0 var(--karere-sidebar-width) !important;" +
+      "  width: var(--karere-sidebar-width) !important;" +
+      "  min-width: var(--karere-sidebar-width) !important;" +
+      "  max-width: var(--karere-sidebar-width) !important;" +
+      "}" +
+      "#karere-sidebar-handle {" +
+      "  position: fixed; z-index: 2147483000; width: " + HANDLE_WIDTH + "px;" +
+      "  cursor: col-resize; background: transparent; touch-action: none;" +
+      "  transition: background-color 120ms;" +
+      "}" +
+      "#karere-sidebar-handle:hover, #karere-sidebar-handle.karere-dragging {" +
+      "  background: rgba(127, 127, 127, 0.35);" +
+      "}" +
+      "html.karere-sidebar-dragging, html.karere-sidebar-dragging * {" +
+      "  cursor: col-resize !important; user-select: none !important;" +
+      "}";
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  // Single-pane mobile layout (js-deferred/mobile_responsive.js) manages the
+  // columns itself; a resize handle would fight it.
+  function disabled() {
+    return window.__karereMobileApplied === true;
+  }
+
+  function isRow(el) {
+    var d = getComputedStyle(el).display;
+    return d.indexOf("flex") !== -1 || d.indexOf("grid") !== -1;
+  }
+
+  function findColumn() {
+    var side = document.getElementById("side") || document.getElementById("pane-side");
+    if (!side) return column && column.isConnected ? column : null;
+    if (column && column.isConnected && column.contains(side)) return column;
+    var el = side;
+    while (el && el.parentElement && el.parentElement !== document.body) {
+      var parent = el.parentElement;
+      if (el.getBoundingClientRect().width > 0 && isRow(parent) && hasVisibleSibling(el)) {
+        return el;
+      }
+      el = parent;
+    }
+    return null;
+  }
+
+  // The conversation pane (or its placeholder) sits next to the column.
+  function hasVisibleSibling(el) {
+    var siblings = el.parentElement.children;
+    for (var i = 0; i < siblings.length; i++) {
+      var s = siblings[i];
+      if (s === el || s.id === "karere-sidebar-handle") continue;
+      var r = s.getBoundingClientRect();
+      if (r.width > 100 && r.height > 0 && r.left >= el.getBoundingClientRect().right - 2) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function visible(r) {
+    return r.width > 0 && r.height > 0;
+  }
+
+  // Tag the column and every visible sibling panel that shares its left edge
+  // and looks like a sidebar (not full-width, near full height). Descend one
+  // level into a sibling that starts there but spans more than a sidebar.
+  function tagPanels(col) {
+    if (!col.hasAttribute(TAG)) col.setAttribute(TAG, "");
+    var parent = col.parentElement;
+    var cr = col.getBoundingClientRect();
+    var pr = parent.getBoundingClientRect();
+    if (!visible(cr)) return;
+    var maxW = pr.width * 0.75;
+    var minH = pr.height * 0.5;
+    var check = function (el, depth) {
+      if (el === col || el.id === "karere-sidebar-handle" || el.hasAttribute(TAG)) return;
+      if (el.querySelector("#main")) return;
+      var r = el.getBoundingClientRect();
+      if (!visible(r) || Math.abs(r.left - cr.left) > 2 || r.height < minH) return;
+      if (r.width <= maxW && r.width >= 150) {
+        el.setAttribute(TAG, "");
+      } else if (depth === 0) {
+        for (var i = 0; i < el.children.length; i++) check(el.children[i], 1);
+      }
+    };
+    for (var i = 0; i < parent.children.length; i++) check(parent.children[i], 0);
+  }
+
+  function maxWidth() {
+    var parent = column && column.parentElement;
+    if (!parent) return Infinity;
+    var pr = parent.getBoundingClientRect();
+    var cr = column.getBoundingClientRect();
+    return Math.max(MIN_WIDTH, pr.right - cr.left - MIN_MAIN);
+  }
+
+  function clamp(v) {
+    return Math.min(Math.max(v, MIN_WIDTH), maxWidth());
+  }
+
+  function applyWidth() {
+    var root = document.documentElement;
+    if (width == null || disabled()) {
+      root.removeAttribute(ROOT_FLAG);
+      root.style.removeProperty("--karere-sidebar-width");
+      return;
+    }
+    root.style.setProperty("--karere-sidebar-width", Math.round(clamp(width)) + "px");
+    root.setAttribute(ROOT_FLAG, "");
+  }
+
+  function placeHandle() {
+    if (!handle) return;
+    var r = column && column.isConnected ? column.getBoundingClientRect() : null;
+    if (disabled() || !r || !visible(r)) {
+      handle.style.display = "none";
+      return;
+    }
+    handle.style.display = "block";
+    // Sit mostly over the conversation pane so the chat list's scrollbar,
+    // which hugs the column's right edge, stays clickable.
+    handle.style.left = Math.round(r.right - 2) + "px";
+    handle.style.top = Math.round(r.top) + "px";
+    handle.style.height = Math.round(r.height) + "px";
+  }
+
+  function createHandle() {
+    handle = document.createElement("div");
+    handle.id = "karere-sidebar-handle";
+    handle.setAttribute("role", "separator");
+    handle.setAttribute("aria-orientation", "vertical");
+    handle.setAttribute("aria-label", "Resize sidebar");
+    handle.style.display = "none";
+
+    var startX = 0;
+    var startW = 0;
+
+    handle.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0 || !column) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragging = true;
+      startX = e.clientX;
+      startW = column.getBoundingClientRect().width;
+      handle.setPointerCapture(e.pointerId);
+      handle.classList.add("karere-dragging");
+      document.documentElement.classList.add("karere-sidebar-dragging");
+    });
+    handle.addEventListener("pointermove", function (e) {
+      if (!dragging) return;
+      width = clamp(startW + (e.clientX - startX));
+      applyWidth();
+      placeHandle();
+    });
+    var end = function (e) {
+      if (!dragging) return;
+      dragging = false;
+      try {
+        handle.releasePointerCapture(e.pointerId);
+      } catch (_e) {}
+      handle.classList.remove("karere-dragging");
+      document.documentElement.classList.remove("karere-sidebar-dragging");
+      store(width);
+      scan();
+    };
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+    handle.addEventListener("dblclick", function (e) {
+      e.preventDefault();
+      width = null;
+      store(null);
+      applyWidth();
+      requestAnimationFrame(placeHandle);
+    });
+    document.body.appendChild(handle);
+  }
+
+  function scan() {
+    if (dragging) return;
+    try {
+      if (!document.body) return;
+      if (!handle || !handle.isConnected) createHandle();
+      var col = disabled() ? null : findColumn();
+      column = col;
+      if (col) tagPanels(col);
+      applyWidth();
+      placeHandle();
+    } catch (_e) {
+      /* Layout sugar must never disturb the page. */
+    }
+  }
+
+  function start() {
+    installStyle();
+    scan();
+    window.addEventListener("resize", scan);
+    // Panels (calls, status, settings) mount and unmount as the user
+    // navigates; a mouse release is the cheap moment to look again.
+    document.addEventListener("click", function () {
+      requestAnimationFrame(scan);
+    }, true);
+    // ponytail: a 1 s poll covers login, account switches and keyboard
+    // navigation; it reads a handful of rects, so it is cheaper than watching
+    // every DOM mutation WhatsApp makes.
+    setInterval(scan, 1000);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start, { once: true });
+  } else {
+    start();
+  }
+})();
