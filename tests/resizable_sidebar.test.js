@@ -350,6 +350,29 @@ function makeWorld({ stored } = {}) {
   assert.equal(w.width(), `${MIN_WIDTH}px`);
 }
 
+// --- Running out of room mid-drag or before the next scan.
+{
+  const w = makeWorld({ stored: "300" });
+  w.handle.dispatch("pointerdown", { button: 0, clientX: 300, pointerId: 1 });
+  w.rowW = MIN_WIDTH + MIN_MAIN - 1;
+  w.handle.dispatch("pointermove", { clientX: 320, pointerId: 1 });
+  assert.equal(w.width(), "", "forced width must be released mid-drag");
+  assert.equal(w.handle.style.display, "none");
+  assert.ok(!w.handle.classList.contains("karere-dragging"), "drag must end");
+  assert.ok(!w.html.classList.contains("karere-sidebar-dragging"));
+  assert.equal(w.saved(), "300");
+  w.rowW = ROW_W;
+  w.tick();
+  assert.equal(w.width(), "300px");
+
+  const k = makeWorld({ stored: "300" });
+  k.rowW = MIN_WIDTH + MIN_MAIN - 1;
+  k.key("ArrowRight");
+  assert.equal(k.width(), "");
+  assert.equal(k.handle.style.display, "none");
+  assert.equal(k.saved(), "300");
+}
+
 // --- Keyboard resizing goes through the same clamping and storage.
 {
   const w = makeWorld();

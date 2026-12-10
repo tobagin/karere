@@ -241,7 +241,13 @@
 
   function setWidth(v) {
     var w = clamp(v);
-    if (w == null) return;
+    if (w == null) {
+      if (cramped()) {
+        applyWidth();
+        placeHandle();
+      }
+      return;
+    }
     width = w;
     applyWidth();
     placeHandle();
@@ -287,6 +293,7 @@
     handle.addEventListener("pointermove", function (e) {
       if (!dragging) return;
       setWidth(startW + (e.clientX - startX));
+      if (cramped()) end(e);
     });
     var end = function (e) {
       if (!dragging) return;
