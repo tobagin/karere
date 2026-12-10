@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Resizable sidebar**: drag the right edge of WhatsApp Web's left column (chats, calls, status, communities, settings) to make it narrower or wider. Double-click the edge to restore the default width. The edge also works from the keyboard: Tab to it, then use Left and Right (hold Shift for bigger steps), Home and End for the narrowest and widest, and Enter to restore the default. Each account remembers its own width. Turned off in the single-pane mobile layout.
+
 ## [4.7.0] - 2026-12-08
 
 ### Added
