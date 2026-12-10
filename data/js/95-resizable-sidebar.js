@@ -169,12 +169,19 @@
       var mr = main.getBoundingClientRect();
       if (visible(mr)) max = Math.min(max, cr.width + mr.width - MIN_MAIN);
     }
-    return Math.max(MIN_WIDTH, max);
+    return max;
+  }
+
+  // Too narrow for both MIN_WIDTH and MIN_MAIN: leave the layout to WhatsApp.
+  function cramped() {
+    var max = maxWidth();
+    return max != null && max < MIN_WIDTH;
   }
 
   function clamp(v) {
     if (typeof v !== "number" || !Number.isFinite(v)) return null;
     var max = maxWidth();
+    if (max != null && max < MIN_WIDTH) return null;
     v = Math.max(v, MIN_WIDTH);
     return max == null ? v : Math.min(v, max);
   }
@@ -216,7 +223,7 @@
   function placeHandle() {
     if (!handle) return;
     var r = column && column.isConnected ? column.getBoundingClientRect() : null;
-    if (disabled() || !r || !visible(r) || (!dragging && edgeCovered(r))) {
+    if (disabled() || !r || !visible(r) || cramped() || (!dragging && edgeCovered(r))) {
       handle.style.display = "none";
       return;
     }
@@ -227,7 +234,7 @@
     handle.style.top = Math.round(r.top) + "px";
     handle.style.height = Math.round(r.height) + "px";
     handle.setAttribute("aria-valuemin", String(MIN_WIDTH));
-    handle.setAttribute("aria-valuemax", String(Math.round(maxWidth() || MIN_WIDTH)));
+    handle.setAttribute("aria-valuemax", String(Math.round(Math.max(MIN_WIDTH, maxWidth()))));
     handle.setAttribute("aria-valuenow", String(Math.round(r.width)));
     handle.setAttribute("aria-valuetext", Math.round(r.width) + " pixels");
   }

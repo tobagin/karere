@@ -180,14 +180,15 @@ function makeWorld({ stored } = {}) {
   };
   const drawerWidth = () => (drawer.parentElement === row ? 300 : 0);
   const box = (left, width) => ({ left, top: 0, width, height: ROW_H });
-  row.rect = () => box(0, ROW_W);
+  world.rowW = ROW_W;
+  row.rect = () => box(0, world.rowW);
   app.rect = row.rect;
   body.rect = row.rect;
   column.rect = () => box(0, columnWidth());
   side.rect = column.rect;
-  mainWrap.rect = () => box(columnWidth(), ROW_W - columnWidth() - drawerWidth());
+  mainWrap.rect = () => box(columnWidth(), world.rowW - columnWidth() - drawerWidth());
   main.rect = mainWrap.rect;
-  drawer.rect = () => box(ROW_W - 300, 300);
+  drawer.rect = () => box(world.rowW - 300, 300);
   world.columnWidth = columnWidth;
 
   const byId = (root, id) => {
@@ -319,6 +320,34 @@ function makeWorld({ stored } = {}) {
   v.row.appendChild(v.drawer);
   v.tick();
   assert.equal(v.main.getBoundingClientRect().width, MIN_MAIN);
+}
+
+// --- No room for both MIN_WIDTH and MIN_MAIN: WhatsApp's own layout, saved width kept.
+{
+  const w = makeWorld({ stored: "300" });
+  assert.equal(w.width(), "300px");
+  w.rowW = 800;
+  w.row.appendChild(w.drawer);
+  w.tick();
+  assert.equal(w.width(), "", "forced width must be released");
+  assert.equal(w.handle.style.display, "none");
+  w.key("End");
+  w.drag(400, 600);
+  assert.equal(w.width(), "");
+  assert.equal(w.saved(), "300");
+
+  w.row.removeChild(w.drawer);
+  w.tick();
+  assert.equal(w.width(), "300px", "width comes back when there is room");
+  assert.equal(w.handle.style.display, "block");
+
+  w.rowW = MIN_WIDTH + MIN_MAIN - 1;
+  w.tick();
+  assert.equal(w.width(), "");
+  assert.equal(w.handle.style.display, "none");
+  w.rowW = MIN_WIDTH + MIN_MAIN;
+  w.tick();
+  assert.equal(w.width(), `${MIN_WIDTH}px`);
 }
 
 // --- Keyboard resizing goes through the same clamping and storage.
