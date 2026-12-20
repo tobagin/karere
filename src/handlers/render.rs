@@ -56,6 +56,7 @@ impl PopupLayer {
 #[derive(Clone)]
 pub struct ShellRenderHandler {
     shared: SharedRef,
+    force_full_paint: bool,
     a11y: cef::AccessibilityHandler,
     a11y_inner: super::accessibility::ShellAccessibilityHandler,
 }
@@ -64,8 +65,13 @@ impl ShellRenderHandler {
     pub fn new(shared: SharedRef) -> Self {
         let a11y_inner = super::accessibility::ShellAccessibilityHandler::new(shared.clone());
         let a11y = super::accessibility::ShellAccessibilityHandlerBuilder::build(a11y_inner.clone());
+        let force_full_paint = std::env::var("KARERE_CPU_FULL_PAINT").as_deref() == Ok("1");
+        if force_full_paint {
+            log::info!("KARERE_CPU_FULL_PAINT=1: ignoring CPU view damage rectangles");
+        }
         Self {
             shared,
+            force_full_paint,
             a11y,
             a11y_inner,
         }
@@ -267,7 +273,9 @@ wrap_render_handler! {
             // buffer and let draw() reallocate the texture.
             let resized =
                 s.frame.pixels.len() != len || (s.frame.width, s.frame.height) != (width, height);
-            if resized {
+            // #223: bypass both partial CPU copies and partial GL uploads
+            // when comparing hover behavior against the normal damage path.
+            if resized || self.handler.force_full_paint {
                 s.frame.pixels.resize(len, 0);
                 s.frame.pixels.copy_from_slice(slice);
                 s.frame.damage = None;
@@ -962,6 +970,39 @@ mod tests {
     fn paint(shared: &SharedRef, type_: PaintElementType, pixels: &[u8], w: i32, h: i32) {
         let handler = handler_for_test(shared);
         ImplRenderHandler::on_paint(&handler, None, type_, None, pixels.as_ptr(), w, h);
+    }
+
+    #[test]
+    fn full_paint_override_copies_unreported_pixels_and_resets_pending_damage() {
+        let shared = new_shared((2, 1), 1.0);
+        let mut handler = handler_for_test(&shared);
+        paint(&shared, PaintElementType::VIEW, &[0; 8], 2, 1);
+        shared.lock().frame.dirty = false;
+
+        // Only the first pixel is reported, but both changed.
+        let pixels = [1u8; 8];
+        let damage = [rect(0, 0, 1, 1)];
+        for full in [false, true] {
+            handler.handler.force_full_paint = full;
+            ImplRenderHandler::on_paint(
+                &handler,
+                None,
+                PaintElementType::VIEW,
+                Some(&damage),
+                pixels.as_ptr(),
+                2,
+                1,
+            );
+            let s = shared.lock();
+            assert!(s.frame.dirty);
+            if full {
+                assert_eq!(s.frame.pixels, pixels);
+                assert_eq!(s.frame.damage, None);
+            } else {
+                assert_eq!(s.frame.pixels, [1, 1, 1, 1, 0, 0, 0, 0]);
+                assert_eq!(s.frame.damage, Some((0, 0, 1, 1)));
+            }
+        }
     }
 
     fn null_accel_frame() -> crate::gl_dmabuf::AccelFrame {

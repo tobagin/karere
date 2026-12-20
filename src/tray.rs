@@ -48,6 +48,15 @@ fn state_lock() -> std::sync::MutexGuard<'static, TrayState> {
     state().lock().unwrap_or_else(|e| e.into_inner())
 }
 
+// Plasma uses a 16px glyph inside a 22px canvas and KIconLoader's palette.
+// Keep the full-size GTK symbolics for other StatusNotifier hosts (#228).
+fn tray_icon_name(base: &str, desktop: &str, unread: bool) -> String {
+    let plasma = desktop.split(':').any(|d| d.eq_ignore_ascii_case("KDE"));
+    let variant = if plasma { "-plasma" } else { "" };
+    let badge = if unread { "-unread" } else { "" };
+    format!("{base}-tray{variant}{badge}-symbolic")
+}
+
 pub struct KarereTray {
     state: Arc<Mutex<TrayState>>,
     watcher_online: Arc<AtomicBool>,
@@ -89,11 +98,8 @@ impl ksni::Tray for KarereTray {
         // Must be app-id-prefixed: Flatpak only exports `$FLATPAK_ID*` icons, so a
         // bare name is dropped and the panel can't resolve it.
         let base = std::env::var("FLATPAK_ID").unwrap_or_else(|_| APP_ID.to_owned());
-        if state.unread_count > 0 {
-            format!("{base}-tray-unread-symbolic")
-        } else {
-            format!("{base}-tray-symbolic")
-        }
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        tray_icon_name(&base, &desktop, state.unread_count > 0)
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
@@ -545,7 +551,25 @@ mod tests {
 
     use super::{
         KarereTray, TrayOutcome, account_label, format_diagnostic_status, offline_reason_message,
+        tray_icon_name,
     };
+
+    #[test]
+    fn plasma_tray_icons_keep_the_exported_app_prefix() {
+        assert_eq!(
+            tray_icon_name("app.Devel", "KDE:Plasma", true),
+            "app.Devel-tray-plasma-unread-symbolic"
+        );
+        assert_eq!(
+            tray_icon_name("app", "kde", false),
+            "app-tray-plasma-symbolic"
+        );
+        assert_eq!(
+            tray_icon_name("app", "GNOME", true),
+            "app-tray-unread-symbolic"
+        );
+        assert_eq!(tray_icon_name("app", "", false), "app-tray-symbolic");
+    }
 
     #[test]
     fn account_label_appends_capped_count_and_escapes_mnemonics() {

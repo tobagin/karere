@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.7.1] - 2026-12-20
+
+### Fixed
+- Opening Karere after background startup no longer reloads the default WhatsApp Web page (#227).
+- KDE Plasma tray icons follow the panel text colour and use Breeze spacing (#228).
+- Wayland users can type accents and Compose sequences when the desktop input method leaves those keys unhandled (#220).
+- Valid WhatsApp group invite links now open the join dialog in Karere (#226).
+
+### Changed
+- Diagnostics show whether the desktop tray service is available (#218).
+- Restored editable vector icon sources and regenerated the PNG icons (#219).
+- Added an opt-in full repaint mode for diagnosing software rendering issues (#223).
+
 ## [4.7.0] - 2026-12-08
 
 ### Added

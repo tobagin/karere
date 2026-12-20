@@ -11,6 +11,49 @@
 - [ ] Open/close 50 times: no leaked memory (`heaptrack ./karere`).
 - [ ] After quit: `ps -ef | grep karere` shows no orphan processes.
 
+### Plasma tray icons (#228)
+
+- [ ] Install the build on Plasma and check the tray on light and dark panels.
+      The glyph should follow the panel text colour and match the neighbouring
+      Breeze icons in size. At 22 px the artwork should occupy 16 px.
+- [ ] Receive a message, then read it. The orange badge should appear with a
+      transparent gap around it and disappear when the unread count reaches zero.
+- [ ] Check that other desktops still use the original full-size symbolic icons.
+
+### Missing stickers (#224)
+
+Use a test chat with one static sticker and one animated sticker. Check the
+same items in the picker and the chat, then compare with Chromium on the same
+network. Fully quit Karere between runs with GPU Rendering enabled and disabled.
+
+If a sticker is blank, launch with `--debug`, press F12 and inspect the blank
+area in Elements. For an `img` selected there, evaluate
+`[$0.complete, $0.naturalWidth, $0.naturalHeight]` in the console. A completed
+image with zero width has no decoded image. If dimensions are positive, check
+whether resizing the window or toggling GPU Rendering restores the picture.
+If there is no image element, record whether a canvas or placeholder appears.
+Report only dimensions, the element type and any network error codes. Keep
+message contents, media URLs and network captures private.
+
+### Message hover with software rendering (#223)
+
+Fully quit Karere between runs, including any background instance. Use the same
+chat, window size and zoom for both launches of a build containing this change.
+
+```sh
+KARERE_GPU_OSR=0 KARERE_CPU_FULL_PAINT=0 bash ./run-dev.sh
+KARERE_GPU_OSR=0 KARERE_CPU_FULL_PAINT=1 bash ./run-dev.sh
+```
+
+Hover over the same message in each run. Check whether the caret appears,
+whether clicking its usual location opens the menu, and whether resizing the
+window changes the result. A difference implicates the partial copy or upload
+path. It does not identify which step lost the update.
+
+Only `KARERE_CPU_FULL_PAINT=1` forces full CPU view copies and uploads. It can
+increase CPU and memory bandwidth use. Leave it unset for normal operation.
+It has no effect on accelerated frames.
+
 ### Text selection and clipboard (#178)
 
 Use only synthetic/non-sensitive text when recording evidence.

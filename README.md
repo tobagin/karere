@@ -24,10 +24,12 @@ WebKitGTK could not play WhatsApp Web's video attachments (a platform-level limi
 by all WebKitGTK browsers). Chromium handles them natively. The CEF build ships with
 proprietary codecs (H.264/AAC), so **video attachments now play in-app**.
 
-### 🆕 What's New in 4.7.0
+### 🆕 What's New in 4.7.1
 
-- **Detached video call windows (#217)**: WhatsApp Web's "Open in a separate window" call pop-out now opens in a dedicated secondary Karere window that stays active even when the main window is minimized or hidden to the tray.
-- **CEF 156.0.31 / Chromium 156.0.8078.100**: updated browser engine including upstream accelerated-frame completion fixes alongside Karere's proprietary-codec and OSR patches.
+- Open group invites directly in Karere.
+- Bring Karere to the foreground after background startup without reloading WhatsApp Web.
+- Type accents and Compose sequences on Wayland when the desktop input method leaves those keys unhandled.
+- KDE Plasma tray icons now follow the panel colour and match neighbouring icons in size.
 
 > **Migration from v3.** None. v3 stored sessions under WebKit's data manager; v4 uses CEF
 > `RequestContext` directories and a new account record format. On first v4 launch, re-scan the

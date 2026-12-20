@@ -267,3 +267,27 @@ fn assert_popup_view_skips_account_pool_and_software_fallback() {
     );
     window.destroy();
 }
+
+#[test]
+fn pending_default_whatsapp_url_is_skipped_on_adopt() {
+    use super::pool::should_load_pending_on_adopt;
+
+    // Account browsers already start on the default WhatsApp Web URL during
+    // `--background` prewarm; reloading it on first show would discard the
+    // warm page (#227).
+    assert!(!should_load_pending_on_adopt("https://web.whatsapp.com"));
+    assert!(!should_load_pending_on_adopt("https://web.whatsapp.com/"));
+    assert!(!should_load_pending_on_adopt("HTTPS://WEB.WHATSAPP.COM/"));
+
+    // Deep links and custom `--url` overrides still navigate on adopt.
+    assert!(should_load_pending_on_adopt(
+        "https://web.whatsapp.com/send?phone=15551234567"
+    ));
+    assert!(should_load_pending_on_adopt(
+        "https://web.whatsapp.com/accept?code=AbCdEfGhIjKlMnOpQrStUv"
+    ));
+    assert!(should_load_pending_on_adopt(
+        "https://web.whatsapp.com/?x=1"
+    ));
+    assert!(should_load_pending_on_adopt("http://127.0.0.1:8080/"));
+}

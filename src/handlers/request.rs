@@ -70,8 +70,9 @@ wrap_request_handler! {
             if is_in_shell(&url) || is_dev_url_override(&url) {
                 return 0;
             }
-            // wa.me / api.whatsapp.com chat links clicked inside a chat stay in
-            // the app: cancel this one and load the mapped chat URL instead.
+            // wa.me / api.whatsapp.com chat links and chat.whatsapp.com invite
+            // links clicked inside a chat stay in the app: cancel this one and
+            // load the mapped WhatsApp Web URL instead.
             if let Some(mapped) = in_app_target(&url) {
                 let target = match frame {
                     Some(f) => Some(f.clone()),
@@ -180,9 +181,8 @@ pub(crate) fn route_target(browser: Option<&mut Browser>, url: &str, allow_exter
 }
 
 /// The WhatsApp Web URL to load in the main frame for `url`: itself when it is
-/// already WhatsApp Web, the mapped chat URL for a `wa.me` /
-/// `api.whatsapp.com/send` link, `None` otherwise (`chat.whatsapp.com` invites
-/// included, which go external).
+/// already WhatsApp Web, the mapped URL for a `wa.me` / `api.whatsapp.com/send`
+/// / `chat.whatsapp.com` deep link, or `None` otherwise.
 fn in_app_target(url: &str) -> Option<String> {
     if is_whatsapp_web(url) {
         return Some(url.to_owned());
@@ -405,7 +405,11 @@ mod tests {
             in_app_target("https://web.whatsapp.com/").as_deref(),
             Some("https://web.whatsapp.com/")
         );
-        // Invites and everything else keep going external.
+        assert_eq!(
+            in_app_target("https://chat.whatsapp.com/AbCdEfGhIjKlMnOpQrStUv").as_deref(),
+            Some("https://web.whatsapp.com/accept?code=AbCdEfGhIjKlMnOpQrStUv")
+        );
+        // Invalid invite codes and everything else keep going external.
         assert_eq!(in_app_target("https://chat.whatsapp.com/AbCdEf"), None);
         assert_eq!(in_app_target("https://google.com/"), None);
         assert_eq!(in_app_target("https://wa.me/not-a-number"), None);

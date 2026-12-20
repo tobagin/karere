@@ -102,6 +102,16 @@
   <translation type="gettext">karere</translation>
 
   <releases>
+    <release version="4.7.1" date="2026-12-20">
+      <description translate="no">
+        <ul>
+          <li>Prevented a redundant reload when showing Karere after background startup.</li>
+          <li>Matched tray icons to the KDE Plasma panel and improved tray diagnostics.</li>
+          <li>Fixed accent and Compose key input on Wayland.</li>
+          <li>Opened WhatsApp group invite links directly in Karere.</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.7.0" date="2026-12-08">
       <description translate="no">
         <ul>

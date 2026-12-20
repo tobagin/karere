@@ -96,3 +96,12 @@ foreach s : extra_symbolics
     install_dir: get_option('datadir') / 'icons/hicolor/symbolic/apps',
   )
 endforeach
+
+# Plasma resolves the same palette-aware artwork for both profiles.
+foreach state : ['tray-plasma', 'tray-plasma-unread']
+  install_data(
+    'icons/hicolor/scalable/apps/io.github.tobagin.karere-' + state + '-symbolic.svg',
+    rename: base_id + '-' + state + '-symbolic.svg',
+    install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps',
+  )
+endforeach

@@ -1,16 +1,19 @@
-//! Deep-link handling: map `whatsapp://send?...`, `https://wa.me/...` and
-//! `https://api.whatsapp.com/send?...` to a WhatsApp Web chat URL, and pick
-//! launch arguments apart. Pure functions only; everything here is unit-tested.
+//! Deep-link handling: map `whatsapp://send?...`, `whatsapp://chat?code=...`,
+//! `https://wa.me/...`, `https://api.whatsapp.com/send?...` and
+//! `https://chat.whatsapp.com/...` to a WhatsApp Web URL, and pick launch
+//! arguments apart. Pure functions only; everything here is unit-tested.
 //!
-//! The output is always `https://web.whatsapp.com/send?phone=<digits>[&text=<enc>]`;
-//! every other component of the input is dropped, so a hostile link can only
-//! ever open a chat or prefill a draft on the real WhatsApp Web origin.
+//! The output is always `https://web.whatsapp.com/send?phone=<digits>[&text=<enc>]`
+//! or `https://web.whatsapp.com/accept?code=<alnum>`; every other component of
+//! the input is dropped, so a hostile link can only ever open a chat, prefill a
+//! draft, or open WhatsApp Web's join-group dialog on the real origin.
 
 const MAX_TEXT_CHARS: usize = 4096;
 const WEB_SEND: &str = "https://web.whatsapp.com/send";
+const WEB_ACCEPT: &str = "https://web.whatsapp.com/accept";
 
 /// Map a deep link to a WhatsApp Web URL, or `None` when it is not a link we
-/// can translate safely (invite links, unknown hosts, malformed input).
+/// can translate safely (unknown hosts, malformed input).
 pub fn map_deep_link(link: &str) -> Option<String> {
     // Reject any raw control character or whitespace outright; a legitimate
     // link percent-encodes them.
@@ -39,6 +42,23 @@ pub fn map_deep_link(link: &str) -> Option<String> {
         ("https", "api.whatsapp.com") if path == "send" => {}
         ("https", "wa.me") if !path.is_empty() && !path.contains('/') => {
             phone_from_path = Some(path);
+        }
+        ("whatsapp", "chat") if path.is_empty() => {
+            let mut code: Option<String> = None;
+            for pair in query.split('&') {
+                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+                if k == "code" && code.is_none() {
+                    code = percent_decode(v, false);
+                }
+            }
+            let code = code?;
+            let code = sanitize_invite_code(&code)?;
+            return Some(format!("{WEB_ACCEPT}?code={code}"));
+        }
+        ("https", "chat.whatsapp.com") if !path.is_empty() && !path.contains('/') => {
+            let code = percent_decode(path, false)?;
+            let code = sanitize_invite_code(&code)?;
+            return Some(format!("{WEB_ACCEPT}?code={code}"));
         }
         _ => return None,
     }
@@ -77,6 +97,14 @@ fn sanitize_phone(raw: &str) -> Option<String> {
     let digits = raw.strip_prefix('+').unwrap_or(raw);
     if (5..=20).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()) {
         Some(digits.to_owned())
+    } else {
+        None
+    }
+}
+
+fn sanitize_invite_code(raw: &str) -> Option<&str> {
+    if (10..=40).contains(&raw.len()) && raw.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        Some(raw)
     } else {
         None
     }
@@ -215,6 +243,89 @@ mod tests {
     }
 
     #[test]
+    fn group_invite_links() {
+        let code = "AbCdEfGhIjKlMnOpQrStUv";
+        let expected = format!("https://web.whatsapp.com/accept?code={code}");
+        assert_eq!(
+            map_deep_link(&format!("whatsapp://chat?code={code}")).as_deref(),
+            Some(expected.as_str())
+        );
+        assert_eq!(
+            map_deep_link(&format!("whatsapp://chat/?code={code}")).as_deref(),
+            Some(expected.as_str())
+        );
+        assert_eq!(
+            map_deep_link(&format!("WhatsApp://CHAT/?code={code}&extra=1#@evil")).as_deref(),
+            Some(expected.as_str())
+        );
+        assert_eq!(
+            map_deep_link(&format!("https://chat.whatsapp.com/{code}")).as_deref(),
+            Some(expected.as_str())
+        );
+        assert_eq!(
+            map_deep_link(&format!("https://chat.whatsapp.com/{code}/?mode=r_t")).as_deref(),
+            Some(expected.as_str())
+        );
+        // First occurrence wins for repeated `code` parameters.
+        assert_eq!(
+            map_deep_link(&format!("whatsapp://chat?code={code}&code=ZZZZZZZZZZ")).as_deref(),
+            Some(expected.as_str())
+        );
+        // Boundary lengths: 10 and 40 characters are accepted.
+        let ten = "a".repeat(10);
+        let forty = "Z".repeat(40);
+        assert_eq!(
+            map_deep_link(&format!("https://chat.whatsapp.com/{ten}")).as_deref(),
+            Some(format!("https://web.whatsapp.com/accept?code={ten}").as_str())
+        );
+        assert_eq!(
+            map_deep_link(&format!("whatsapp://chat?code={forty}")).as_deref(),
+            Some(format!("https://web.whatsapp.com/accept?code={forty}").as_str())
+        );
+    }
+
+    #[test]
+    fn rejects_bad_invite_code() {
+        assert_eq!(map_deep_link("whatsapp://chat"), None);
+        assert_eq!(map_deep_link("whatsapp://chat?code="), None);
+        assert_eq!(map_deep_link("whatsapp://chat?code=AbCdEf123"), None); // 9 chars
+        assert_eq!(
+            map_deep_link(&format!("whatsapp://chat?code={}", "a".repeat(41))),
+            None
+        );
+        assert_eq!(map_deep_link("whatsapp://chat?code=AbCdEf-12345"), None);
+        assert_eq!(map_deep_link("whatsapp://chat?code=AbCdEf_12345"), None);
+        assert_eq!(map_deep_link("whatsapp://chat?code=AbCdEf%2F12345"), None);
+        assert_eq!(
+            map_deep_link("whatsapp://chat/extra?code=AbCdEf123456"),
+            None
+        );
+        assert_eq!(map_deep_link("https://chat.whatsapp.com/"), None);
+        assert_eq!(map_deep_link("https://chat.whatsapp.com/AbCdEf123"), None);
+        assert_eq!(
+            map_deep_link("https://chat.whatsapp.com/AbCdEf123456/extra"),
+            None
+        );
+        assert_eq!(
+            map_deep_link("https://chat.whatsapp.com/invite/AbCdEf123456"),
+            None
+        );
+        assert_eq!(map_deep_link("http://chat.whatsapp.com/AbCdEf123456"), None);
+        assert_eq!(
+            map_deep_link("https://chat.whatsapp.com.evil.com/AbCdEf123456"),
+            None
+        );
+        assert_eq!(
+            map_deep_link("https://user@chat.whatsapp.com/AbCdEf123456"),
+            None
+        );
+        assert_eq!(
+            map_deep_link("https://chat.whatsapp.com:444/AbCdEf123456"),
+            None
+        );
+    }
+
+    #[test]
     fn rejects_bad_phone() {
         assert_eq!(map_deep_link("whatsapp://send?text=hi"), None);
         assert_eq!(map_deep_link("whatsapp://send?phone=1234"), None);
@@ -246,7 +357,6 @@ mod tests {
         assert_eq!(map_deep_link("http://wa.me/15551234567"), None);
         assert_eq!(map_deep_link("https://wa.me:444/15551234567"), None);
         assert_eq!(map_deep_link("https://user@wa.me/15551234567"), None);
-        assert_eq!(map_deep_link("https://chat.whatsapp.com/AbCdEf123"), None);
         assert_eq!(map_deep_link("file:///etc/passwd"), None);
         assert_eq!(map_deep_link("//host/send?phone=15551234567"), None);
         assert_eq!(map_deep_link("whatsapp:send?phone=15551234567"), None);

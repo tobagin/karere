@@ -466,10 +466,14 @@ impl KarereWebView {
             reset_ime(&self.obj());
         }
 
-        // A launch URL (deep link) that arrived while no foreground browser
-        // existed and was not consumed at creation.
+        // A launch URL (deep link, `--url`) that arrived while no foreground
+        // browser existed and was not consumed at creation. Skip the default
+        // WhatsApp Web URL: `create_browser_now` already opened it during
+        // `--background` prewarm, so loading it again would reload the page on
+        // first show (#227).
         if account_id.is_some()
             && let Some(url) = self.pending_url.lock().take()
+            && should_load_pending_on_adopt(&url)
             && let Some(frame) = browser.main_frame()
         {
             frame.load_url(Some(&CefString::from(url.as_str())));
@@ -614,6 +618,15 @@ impl KarereWebView {
             }
         }
     }
+}
+
+/// Whether a queued launch URL still needs to be loaded when adopting an
+/// already-created account browser. Every account browser starts on
+/// [`KarereWebView::WHATSAPP_URL`], so re-loading that same default URL after
+/// `--background` prewarm would only reload the page on first show (#227).
+pub(super) fn should_load_pending_on_adopt(url: &str) -> bool {
+    !url.trim_end_matches('/')
+        .eq_ignore_ascii_case(KarereWebView::WHATSAPP_URL.trim_end_matches('/'))
 }
 
 // Bridges a per-account `RequestContext`'s init callback to the widget so the
