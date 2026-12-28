@@ -1,7 +1,8 @@
 use cef::{
-    self, Browser, BrowserSettings, CefString, ImplBrowser, ImplBrowserHost, ImplFrame,
-    ImplRequestContextHandler, RequestContext, RequestContextHandler, RequestContextSettings,
-    WindowInfo, WrapRequestContextHandler, browser_host_create_browser_sync, rc::Rc,
+    self, Browser, BrowserSettings, CefString, ImplBrowser, ImplBrowserHost, ImplDictionaryValue,
+    ImplFrame, ImplRequestContextHandler, RequestContext, RequestContextHandler,
+    RequestContextSettings, WindowInfo, WrapRequestContextHandler,
+    browser_host_create_browser_sync, dictionary_value_create, rc::Rc,
     request_context_create_context, wrap_request_context_handler,
 };
 use gtk::glib;
@@ -376,13 +377,24 @@ impl KarereWebView {
         .unwrap_or_else(|| Self::WHATSAPP_URL.to_owned());
         let url = CefString::from(url_string.as_str());
 
+        let mut extra_info = if !self.devtools.load(Ordering::Relaxed)
+            && gtk::gio::Settings::new(crate::application::APP_ID).boolean("incognito-mode")
+        {
+            dictionary_value_create().map(|dict| {
+                dict.set_bool(Some(&CefString::from("karere_incognito")), 1);
+                dict
+            })
+        } else {
+            None
+        };
+
         let mut client = client;
         let browser = browser_host_create_browser_sync(
             Some(&window_info),
             Some(&mut client),
             Some(&url),
             Some(&settings),
-            None,
+            extra_info.as_mut(),
             request_context,
         );
         let Some(b) = browser else {
