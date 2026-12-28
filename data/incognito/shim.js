@@ -19,11 +19,7 @@
   }
 
   function writeKey(key, value) {
-    try {
-      window.localStorage.setItem(PREFIX + key, JSON.stringify(value));
-    } catch (e) {
-      /* storage quota or unavailable */
-    }
+    window.localStorage.setItem(PREFIX + key, JSON.stringify(value));
   }
 
   function removeKey(key) {
@@ -70,14 +66,25 @@
     },
 
     set: function (items, callback) {
-      if (items && typeof items === "object") {
-        var keys = Object.keys(items);
-        for (var i = 0; i < keys.length; i++) {
-          writeKey(keys[i], items[keys[i]]);
+      try {
+        if (items && typeof items === "object") {
+          var keys = Object.keys(items);
+          for (var i = 0; i < keys.length; i++) {
+            writeKey(keys[i], items[keys[i]]);
+          }
         }
+        if (existingChrome.runtime) existingChrome.runtime.lastError = undefined;
+        if (typeof callback === "function") callback();
+        return Promise.resolve();
+      } catch (e) {
+        if (existingChrome.runtime) {
+          existingChrome.runtime.lastError = {
+            message: String(e && e.message ? e.message : e),
+          };
+        }
+        if (typeof callback === "function") callback();
+        return Promise.reject(e);
       }
-      if (typeof callback === "function") callback();
-      return Promise.resolve();
     },
 
     remove: function (keys, callback) {
@@ -111,8 +118,19 @@
         var k = defKeys[i];
         if (k in messageEvent) toStore[k] = messageEvent[k];
       }
-      if (Object.keys(toStore).length > 0) storageLocal.set(toStore);
-      if (typeof callback === "function") callback(true);
+      if (Object.keys(toStore).length > 0) {
+        storageLocal
+          .set(toStore)
+          .then(function () {
+            if (typeof callback === "function") callback(true);
+          })
+          .catch(function (e) {
+            console.warn("karere incognito shim: failed to save options", e);
+            if (typeof callback === "function") callback(false);
+          });
+      } else if (typeof callback === "function") {
+        callback(true);
+      }
     } else if (messageEvent.name === "getOptions") {
       storageLocal.get(Object.keys(defaults)).then(function (storage) {
         var options = {};
