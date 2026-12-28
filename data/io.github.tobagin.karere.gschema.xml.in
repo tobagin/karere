@@ -26,6 +26,11 @@
       <summary>GPU rendering (experimental)</summary>
       <description>Render the WhatsApp view on the GPU via accelerated off-screen rendering (DMA-BUF import). Experimental; requires a restart. Disable if the chat area is blank.</description>
     </key>
+    <key name="incognito-mode" type="b">
+      <default>false</default>
+      <summary>Incognito mode (experimental)</summary>
+      <description>Load the bundled whatsapp-web-incognito scripts to block read receipts, presence updates, and more. Requires a restart.</description>
+    </key>
     <key name="close-button-action" type="s">
       <default>'background'</default>
       <summary>Action to take when close button is clicked</summary>

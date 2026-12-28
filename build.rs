@@ -5,6 +5,7 @@ use std::process::Command;
 fn main() {
     compile_blueprints();
     bundle_js();
+    bundle_incognito();
 
     let out_dir = env::var("OUT_DIR").expect("OUT_DIR not set by cargo");
     let out_ui = format!("{out_dir}/ui");
@@ -87,6 +88,200 @@ fn bundle_js() {
 fn has_order_prefix(stem: &str) -> bool {
     let b = stem.as_bytes();
     b.len() >= 3 && b[0].is_ascii_digit() && b[1].is_ascii_digit() && b[2] == b'-'
+}
+
+/// Bundle `third_party/whatsapp-web-incognito` (kept unmodified from upstream)
+/// together with `data/incognito/shim.js` into `$OUT_DIR/incognito_bundle.js`.
+/// Loaded by the renderer only when the `incognito-mode` GSetting is enabled.
+fn bundle_incognito() {
+    let out_dir = env::var("OUT_DIR").expect("OUT_DIR not set by cargo");
+    let root = PathBuf::from("third_party/whatsapp-web-incognito");
+    let shim_path = PathBuf::from("data/incognito/shim.js");
+
+    println!("cargo:rerun-if-changed={}", shim_path.display());
+    println!("cargo:rerun-if-changed={}", root.display());
+
+    let mut bundle = String::new();
+
+    // 1. Inline SVG assets as data URLs for `chrome.runtime.getURL`.
+    let asset_names = [
+        "images/computer.svg",
+        "images/download.svg",
+        "images/incognito_gray.svg",
+        "images/incognito_gray_24_hollow_9.svg",
+        "images/phone.svg",
+    ];
+    let mut assets_json = String::from("{");
+    for (idx, rel) in asset_names.iter().enumerate() {
+        let p = root.join(rel);
+        println!("cargo:rerun-if-changed={}", p.display());
+        let bytes =
+            std::fs::read(&p).unwrap_or_else(|e| panic!("failed to read {}: {e}", p.display()));
+        let b64 = base64_encode(&bytes);
+        if idx > 0 {
+            assets_json.push(',');
+        }
+        assets_json.push_str(&format!("\"{rel}\":\"data:image/svg+xml;base64,{b64}\""));
+    }
+    assets_json.push('}');
+    bundle.push_str(&format!(
+        "window.__karereIncognitoAssets = {assets_json};\n"
+    ));
+
+    // 2. Karere chrome.* compatibility shim.
+    let shim = std::fs::read_to_string(&shim_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", shim_path.display()));
+    bundle.push_str("\n// ===== data/incognito/shim.js =====\n");
+    bundle.push_str(&shim);
+    bundle.push('\n');
+
+    // 3. Upstream page-world scripts in the exact order from `core_injection.js`.
+    let early_scripts = [
+        "core/ws_hook.js",
+        "core/comms_worker_fix.js",
+        "lib/pbf.3.0.5.min.js",
+        "lib/libsignal-protocol-ee5b8ba.min.js",
+        "lib/pako.js",
+        "core/parsing/binary_reader.js",
+        "core/parsing/binary_writer.js",
+        "core/parsing/node_reader_writer.js",
+        "core/parsing/protobuf/WhisperTextProtocol.js",
+        "core/parsing/protobuf/WAProto.js",
+        "core/utils.js",
+        "core/options_schema.js",
+        "core/i18n.js",
+        "core/i18n_strings.js",
+        "core/diagnostics.js",
+        "core/contact_rules.js",
+        "core/edit_tracker.js",
+        "core/ephemeral_keeper.js",
+        "core/chat_menu_context.js",
+        "core/status_bulk.js",
+        "core/hidetag.js",
+        "core/revoke_window.js",
+        "core/ui_class_names.js",
+        "core/injected_ui.js",
+        "lib/velocity.min.js",
+        "core/multi_device.js",
+        "core/node_handler.js",
+        "core/interception.js",
+    ];
+    for rel in early_scripts {
+        let p = root.join(rel);
+        println!("cargo:rerun-if-changed={}", p.display());
+        let contents = std::fs::read_to_string(&p)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", p.display()));
+        bundle.push_str(&format!("\n// ===== {rel} =====\n"));
+        bundle.push_str(&contents);
+        bundle.push('\n');
+    }
+
+    // 4. Deferred `lib/moduleraid.js` (matches `setTimeout(..., 10)` in `core_injection.js`).
+    let moduleraid_path = root.join("lib/moduleraid.js");
+    println!("cargo:rerun-if-changed={}", moduleraid_path.display());
+    let moduleraid = std::fs::read_to_string(&moduleraid_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", moduleraid_path.display()));
+    bundle.push_str("\nsetTimeout(function() {\n");
+    bundle.push_str(&moduleraid);
+    bundle.push_str("\n}, 10);\n");
+
+    // 5. Upstream CSS + content scripts from `manifest.json`, run after DOM is ready.
+    let css_path = root.join("styles.css");
+    println!("cargo:rerun-if-changed={}", css_path.display());
+    let css = std::fs::read_to_string(&css_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", css_path.display()));
+    let css_json = escape_js_string(&css);
+
+    bundle.push_str("\n(function() {\nfunction __karereInitIncognitoUI() {\n");
+    bundle.push_str(&format!(
+        "window.__karereIncognitoInjectStyles(\"{css_json}\");\n"
+    ));
+
+    let ui_scripts = [
+        "core/extension_guard.js",
+        "core/ui_class_names.js",
+        "core/response_router.js",
+        "core/options_schema.js",
+        "core/contact_rules.js",
+        "core/i18n.js",
+        "core/i18n_strings.js",
+        "core/diagnostics.js",
+        "core/toast.js",
+        "core/modal.js",
+        "core/placement.js",
+        "core/errors.js",
+        "core/privacy_screen.js",
+        "core/receipt_scheduler.js",
+        "core/send_scheduler.js",
+        "core/settings_dialog.js",
+        "core/edit_chain.js",
+        "core/ui.js",
+        "core/status_download.js",
+    ];
+    for rel in ui_scripts {
+        let p = root.join(rel);
+        println!("cargo:rerun-if-changed={}", p.display());
+        let contents = std::fs::read_to_string(&p)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", p.display()));
+        bundle.push_str(&format!("\n// ===== {rel} =====\n"));
+        bundle.push_str(&contents);
+        bundle.push('\n');
+    }
+
+    bundle.push_str(
+        "}\n\
+         if (document.readyState === \"loading\") {\n\
+           document.addEventListener(\"DOMContentLoaded\", __karereInitIncognitoUI, { once: true });\n\
+         } else {\n\
+           __karereInitIncognitoUI();\n\
+         }\n\
+         })();\n",
+    );
+
+    let out_file = PathBuf::from(&out_dir).join("incognito_bundle.js");
+    std::fs::write(&out_file, bundle)
+        .unwrap_or_else(|e| panic!("failed to write {}: {e}", out_file.display()));
+}
+
+fn escape_js_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 64);
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Minimal RFC 4648 base64 encoder so `build.rs` needs no extra build dependency.
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 fn compile_blueprints() {

@@ -196,6 +196,8 @@ mod imp {
         pub row_spell_lang: TemplateChild<adw::ComboRow>,
 
         #[template_child]
+        pub row_incognito: TemplateChild<adw::SwitchRow>,
+        #[template_child]
         pub group_permissions: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
         pub btn_clear_all: TemplateChild<gtk::Button>,
@@ -244,7 +246,7 @@ mod imp {
             self.bind_notifications(&settings);
             self.bind_downloads(&settings);
             self.bind_spellcheck(&settings);
-            self.bind_privacy();
+            self.bind_privacy(&settings);
             self.bind_accessibility(&settings);
         }
 
@@ -481,7 +483,18 @@ mod imp {
             });
         }
 
-        fn bind_privacy(&self) {
+        fn bind_privacy(&self, settings: &gio::Settings) {
+            bind_switch(settings, "incognito-mode", &self.row_incognito);
+            let dialog_weak = self.obj().downgrade();
+            settings.connect_changed(Some("incognito-mode"), move |_, _| {
+                if let Some(dialog) = dialog_weak.upgrade() {
+                    prompt_restart(
+                        dialog.upcast(),
+                        &gettext("Incognito mode takes effect after Karere restarts."),
+                    );
+                }
+            });
+
             self.rebuild_permissions();
             let obj = self.obj().downgrade();
             self.btn_clear_all.connect_clicked(move |_| {

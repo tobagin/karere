@@ -8,21 +8,32 @@
 //! - `on_process_message_received`: decode + dispatch [`BrowserMessage`]s
 //!   (paste/drop re-emission; debug `Ping` replies `Pong`).
 
+use std::collections::HashSet;
 use std::os::raw::c_int;
+use std::sync::LazyLock;
 
 use cef::{
-    Browser, CefString, Frame, ImplBrowser, ImplFrame, ImplRenderProcessHandler, ImplV8Context,
-    ImplV8Handler, ImplV8Value, ProcessId, ProcessMessage, RenderProcessHandler, V8Context,
-    V8Handler, V8Propertyattribute, V8Value, WrapRenderProcessHandler, WrapV8Handler, rc::Rc,
-    v8_context_get_current_context, v8_value_create_function, wrap_render_process_handler,
-    wrap_v8_handler,
+    Browser, CefString, DictionaryValue, Frame, ImplBrowser, ImplDictionaryValue, ImplFrame,
+    ImplRenderProcessHandler, ImplV8Context, ImplV8Handler, ImplV8Value, ProcessId, ProcessMessage,
+    RenderProcessHandler, V8Context, V8Handler, V8Propertyattribute, V8Value,
+    WrapRenderProcessHandler, WrapV8Handler, rc::Rc, v8_context_get_current_context,
+    v8_value_create_function, wrap_render_process_handler, wrap_v8_handler,
 };
+use parking_lot::Mutex;
 
 use crate::ipc::{self, BrowserMessage, PasteBlob, RendererMessage};
 
 /// The concatenated `data/js/*.js` bundle, embedded at build time so the binary
 /// needs no runtime lookup (works under flatpak/relocation).
 const EMBED_BUNDLE: &str = include_str!(concat!(env!("OUT_DIR"), "/injected_bundle.js"));
+
+/// Opt-in `whatsapp-web-incognito` bundle (plus `data/incognito/shim.js`),
+/// executed only for browsers created with `extra_info["karere_incognito"] == true`.
+const EMBED_INCOGNITO_BUNDLE: &str = include_str!(concat!(env!("OUT_DIR"), "/incognito_bundle.js"));
+
+/// Browser IDs that opted into `incognito-mode` at browser creation time.
+static INCOGNITO_BROWSERS: LazyLock<Mutex<HashSet<i32>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
 
 #[derive(Clone, Default)]
 pub struct ShellRenderProcessHandler;
@@ -38,6 +49,29 @@ wrap_render_process_handler! {
         // worker's, which never creates a main-frame context.
         fn on_web_kit_initialized(&self) {
             crate::malloc_trim::start();
+        }
+
+        fn on_browser_created(
+            &self,
+            browser: Option<&mut Browser>,
+            extra_info: Option<&mut DictionaryValue>,
+        ) {
+            if let Some(browser) = browser
+                && let Some(extra_info) = extra_info
+                && extra_info.bool(Some(&CefString::from("karere_incognito"))) != 0
+            {
+                INCOGNITO_BROWSERS.lock().insert(browser.identifier());
+                log::info!(
+                    "renderer: incognito mode enabled for browser {}",
+                    browser.identifier()
+                );
+            }
+        }
+
+        fn on_browser_destroyed(&self, browser: Option<&mut Browser>) {
+            if let Some(browser) = browser {
+                INCOGNITO_BROWSERS.lock().remove(&browser.identifier());
+            }
         }
 
         fn on_context_created(
@@ -74,6 +108,17 @@ wrap_render_process_handler! {
             }
 
             if let Some(frame) = frame {
+                let incognito = browser
+                    .as_ref()
+                    .is_some_and(|b| INCOGNITO_BROWSERS.lock().contains(&b.identifier()));
+                if incognito {
+                    frame.execute_java_script(
+                        Some(&CefString::from(EMBED_INCOGNITO_BUNDLE)),
+                        Some(&CefString::from("karere://incognito")),
+                        0,
+                    );
+                    log::debug!("renderer: injected incognito bundle into main frame");
+                }
                 frame.execute_java_script(
                     Some(&CefString::from(EMBED_BUNDLE)),
                     Some(&CefString::from("karere://bootstrap")),

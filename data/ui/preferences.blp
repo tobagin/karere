@@ -281,6 +281,16 @@ template $KarerePreferencesDialog: Adw.PreferencesDialog {
     title: _("Privacy");
     icon-name: "security-high-symbolic";
 
+    Adw.PreferencesGroup {
+      title: _("Incognito Mode");
+      description: _("Bundled whatsapp-web-incognito (GPL-2.0, kept unmodified under third_party/)");
+
+      Adw.SwitchRow row_incognito {
+        title: _("Enable WAIncognito");
+        subtitle: _("Block read receipts, presence updates, and more inside WhatsApp Web. Experimental; requires restart.");
+      }
+    }
+
     Adw.PreferencesGroup group_permissions {
       title: _("Site Permissions");
       description: _("Stored allow/deny decisions for websites");
