@@ -169,8 +169,7 @@ fn bundle_incognito() {
     for rel in early_scripts {
         let p = root.join(rel);
         println!("cargo:rerun-if-changed={}", p.display());
-        let contents = std::fs::read_to_string(&p)
-            .unwrap_or_else(|e| panic!("failed to read {}: {e}", p.display()));
+        let contents = read_text_file(&p);
         bundle.push_str(&format!("\n// ===== {rel} =====\n"));
         bundle.push_str(&contents);
         bundle.push('\n');
@@ -179,8 +178,7 @@ fn bundle_incognito() {
     // 4. Deferred `lib/moduleraid.js` (matches `setTimeout(..., 10)` in `core_injection.js`).
     let moduleraid_path = root.join("lib/moduleraid.js");
     println!("cargo:rerun-if-changed={}", moduleraid_path.display());
-    let moduleraid = std::fs::read_to_string(&moduleraid_path)
-        .unwrap_or_else(|e| panic!("failed to read {}: {e}", moduleraid_path.display()));
+    let moduleraid = read_text_file(&moduleraid_path);
     bundle.push_str("\nsetTimeout(function() {\n");
     bundle.push_str(&moduleraid);
     bundle.push_str("\n}, 10);\n");
@@ -188,8 +186,7 @@ fn bundle_incognito() {
     // 5. Upstream CSS + content scripts from `manifest.json`, run after DOM is ready.
     let css_path = root.join("styles.css");
     println!("cargo:rerun-if-changed={}", css_path.display());
-    let css = std::fs::read_to_string(&css_path)
-        .unwrap_or_else(|e| panic!("failed to read {}: {e}", css_path.display()));
+    let css = read_text_file(&css_path);
     let css_json = escape_js_string(&css);
 
     bundle.push_str("\n(function() {\nfunction __karereInitIncognitoUI() {\n");
@@ -221,8 +218,7 @@ fn bundle_incognito() {
     for rel in ui_scripts {
         let p = root.join(rel);
         println!("cargo:rerun-if-changed={}", p.display());
-        let contents = std::fs::read_to_string(&p)
-            .unwrap_or_else(|e| panic!("failed to read {}: {e}", p.display()));
+        let contents = read_text_file(&p);
         bundle.push_str(&format!("\n// ===== {rel} =====\n"));
         bundle.push_str(&contents);
         bundle.push('\n');
@@ -241,6 +237,32 @@ fn bundle_incognito() {
     let out_file = PathBuf::from(&out_dir).join("incognito_bundle.js");
     std::fs::write(&out_file, bundle)
         .unwrap_or_else(|e| panic!("failed to write {}: {e}", out_file.display()));
+}
+
+/// Read a text file supporting UTF-8 (with or without BOM) and UTF-16 LE/BE
+/// with BOM (upstream's `WAProto.js` and `WhisperTextProtocol.js` are UTF-16 LE).
+fn read_text_file(path: &std::path::Path) -> String {
+    let bytes =
+        std::fs::read(path).unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let u16s: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16(&u16s)
+            .unwrap_or_else(|e| panic!("invalid UTF-16 LE in {}: {e}", path.display()))
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let u16s: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16(&u16s)
+            .unwrap_or_else(|e| panic!("invalid UTF-16 BE in {}: {e}", path.display()))
+    } else {
+        let rest = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+        String::from_utf8(rest.to_vec())
+            .unwrap_or_else(|e| panic!("invalid UTF-8 in {}: {e}", path.display()))
+    }
 }
 
 fn escape_js_string(s: &str) -> String {
